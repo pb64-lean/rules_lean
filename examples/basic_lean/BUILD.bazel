@@ -1,0 +1,28 @@
+# examples/basic_lean/BUILD.bazel
+load("@rules_lean//lean:defs.bzl", "lean_library", "lean_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# A basic Lean 4 library.
+lean_library(
+    name = "hello",
+    srcs = ["Hello.lean"],
+)
+
+# Unit test for the `hello` library. Run via `bazel test //:hello_test`;
+# the Lean program's exit code determines pass (0) / fail (non-zero).
+lean_test(
+    name = "hello_test",
+    srcs = ["HelloTest.lean"],
+    size = "small",
+    deps = [":hello"],
+)
+
+# Demonstrates lean_test's `env` attribute, wired through RunEnvironmentInfo:
+# the Lean program reads LEAN_TEST_GREETING from its environment.
+lean_test(
+    name = "env_test",
+    srcs = ["EnvTest.lean"],
+    size = "small",
+    env = {"LEAN_TEST_GREETING": "hi-from-bazel"},
+)

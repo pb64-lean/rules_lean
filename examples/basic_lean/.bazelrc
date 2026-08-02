@@ -1,0 +1,6 @@
+# Minimal Bazel config for the basic Lean example.
+common --enable_bzlmod
+
+# macOS deployment target for the host C/C++ toolchain.
+build --macos_minimum_os=13.0
+build --host_macos_minimum_os=13.0

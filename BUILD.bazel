@@ -1,0 +1,17 @@
+# rules_lean/BUILD.bazel
+"""Root BUILD file for rules_lean."""
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["WORKSPACE", "MODULE.bazel"])
+
+filegroup(
+    name = "distribution",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            "bazel-*",
+            "bazel-*/**",
+        ],
+    ),
+)

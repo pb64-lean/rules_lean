@@ -1,0 +1,88 @@
+# rules_lean/lean/BUILD.bazel
+"""BUILD file for rules_lean.
+
+This defines the toolchain type and related infrastructure.
+"""
+
+load("//lean:private/runtime_tests.bzl", "runtime_link_test_suite")
+load("//lean:defs.bzl", "lean_binary", "lean_library", "lean_toolchain")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+# Toolchain type for Lean 4
+toolchain_type(
+    name = "toolchain_type",
+)
+
+# Starlark sources for documentation and validation.
+filegroup(
+    name = "bzl_srcs",
+    srcs = glob(["*.bzl", "private/*.bzl"]),
+)
+
+# A complete analysis-only toolchain lets the branched CcInfo regression cover
+# both runtime modes even though the ordinary development toolchain need not
+# contain libleanportable.a.
+lean_toolchain(
+    name = "runtime_link_test_toolchain_impl",
+    testonly = True,
+    lean = "private/testdata/runtime_tool.sh",
+    leanc = "private/testdata/runtime_tool.sh",
+    lean_path = "lib/lean",
+    lean_include = "include",
+    lean_lib = "lib/lean",
+    libleanshared = "private/testdata/libleanshared.so",
+    libleanportable = "private/testdata/libleanportable.a",
+    toolchain_root = "/opt/lean-runtime-test",
+    version = "runtime-link-test",
+)
+
+toolchain(
+    name = "runtime_link_test_toolchain",
+    testonly = True,
+    toolchain = ":runtime_link_test_toolchain_impl",
+    toolchain_type = ":toolchain_type",
+)
+
+lean_library(
+    name = "runtime_link_leaf_a",
+    testonly = True,
+    srcs = ["private/testdata/PortableRuntimeSupport.lean"],
+)
+
+lean_library(
+    name = "runtime_link_leaf_b",
+    testonly = True,
+    srcs = ["private/testdata/PortableRuntimeSupport.lean"],
+)
+
+# Native C++ consumption is the strongest propagation check: no lean_binary
+# implementation participates at the final link, so the runtime must arrive
+# entirely through the two lean_library CcInfo branches.
+cc_binary(
+    name = "runtime_link_cc_consumer",
+    testonly = True,
+    srcs = ["private/testdata/runtime_consumer.cc"],
+    deps = [
+        ":runtime_link_leaf_a",
+        ":runtime_link_leaf_b",
+    ],
+)
+
+# Built explicitly against a portable toolchain by the packaging validation;
+# `manual` keeps the ordinary shared-runtime //... build unchanged.
+lean_library(
+    name = "portable_runtime_support",
+    srcs = ["private/testdata/PortableRuntimeSupport.lean"],
+    tags = ["manual"],
+)
+
+lean_binary(
+    name = "portable_runtime_smoke",
+    srcs = ["private/testdata/PortableRuntimeSmoke.lean"],
+    deps = [":portable_runtime_support"],
+    tags = ["manual"],
+)
+
+runtime_link_test_suite(name = "runtime_link_tests")

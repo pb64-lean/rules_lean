@@ -1,0 +1,7 @@
+name = "lake_deps_example"
+
+# Regenerate lake-manifest.json after editing requires with: lake update
+[[require]]
+name = "batteries"
+git = "https://github.com/leanprover-community/batteries"
+rev = "v4.26.0"

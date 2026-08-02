@@ -1,0 +1,19 @@
+# examples/basic_lean/MODULE.bazel
+"""Minimal rules_lean example using lean_library and lean_test."""
+
+module(
+    name = "basic_lean",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "rules_lean", version = "0.1.0")
+local_path_override(
+    module_name = "rules_lean",
+    path = "../..",
+)
+
+# Configure a Lean toolchain from a local elan or system installation.
+lean = use_extension("@rules_lean//lean:extensions.bzl", "lean")
+lean.local_toolchain(name = "lean4")
+use_repo(lean, "lean4_toolchain")
+register_toolchains("@lean4_toolchain//:all")

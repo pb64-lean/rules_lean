@@ -1,0 +1,64 @@
+# rules_lean/lean/defs.bzl
+"""Public API for rules_lean.
+
+Load this file to access all Lean 4 build rules:
+
+    load("@rules_lean//lean:defs.bzl", "lean_library", "lean_binary")
+"""
+
+load(
+    ":library.bzl",
+    _lean_library = "lean_library",
+)
+load(
+    ":binary.bzl",
+    _lean_binary = "lean_binary",
+)
+load(
+    ":runtime.bzl",
+    _lean_runtime_headers = "lean_runtime_headers",
+)
+load(
+    ":test.bzl",
+    _lean_test = "lean_test",
+)
+load(
+    ":lake.bzl",
+    _lean_lake_library = "lean_lake_library",
+)
+load(
+    ":c_export.bzl",
+    _lean_c_library = "lean_c_library",
+)
+load(
+    ":providers.bzl",
+    _LeanCExportInfo = "LeanCExportInfo",
+    _LeanInfo = "LeanInfo",
+    _LeanLibraryInfo = "LeanLibraryInfo",
+    _LeanToolchainInfo = "LeanToolchainInfo",
+)
+load(
+    ":toolchain.bzl",
+    _lean_toolchain = "lean_toolchain",
+    _current_lean_toolchain = "current_lean_toolchain",
+    _LEAN_TOOLCHAIN_TYPE = "LEAN_TOOLCHAIN_TYPE",
+)
+
+# Rules
+lean_library = _lean_library
+lean_binary = _lean_binary
+lean_test = _lean_test
+lean_runtime_headers = _lean_runtime_headers
+lean_lake_library = _lean_lake_library
+lean_c_library = _lean_c_library
+lean_toolchain = _lean_toolchain
+current_lean_toolchain = _current_lean_toolchain
+
+# Providers
+LeanInfo = _LeanInfo
+LeanLibraryInfo = _LeanLibraryInfo
+LeanToolchainInfo = _LeanToolchainInfo
+LeanCExportInfo = _LeanCExportInfo
+
+# Constants
+LEAN_TOOLCHAIN_TYPE = _LEAN_TOOLCHAIN_TYPE

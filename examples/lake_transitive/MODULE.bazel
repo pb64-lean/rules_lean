@@ -1,0 +1,30 @@
+# examples/lake_transitive/MODULE.bazel
+"""Transitive Lake dependency example.
+
+Requires Lean-zh/protobuf, which itself `require`s Lean-zh/binary. `lean.deps`
+fetches BOTH (protobuf direct, binary transitive via the lockfile), builds the
+whole closure with Lake, and exposes each as @lean_deps//<package>.
+"""
+
+module(
+    name = "lake_transitive_example",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "rules_lean", version = "0.1.0")
+local_path_override(module_name = "rules_lean", path = "../..")
+
+# protobuf pins Lean v4.27.0; the toolchain is selected to match via the
+# ELAN_TOOLCHAIN repo env in .bazelrc.
+lean = use_extension("@rules_lean//lean:extensions.bzl", "lean")
+lean.local_toolchain(name = "lean4")
+use_repo(lean, "lean4_toolchain")
+register_toolchains("@lean4_toolchain//:all")
+
+lean.deps(
+    name = "lean_deps",
+    manifest = "//:lake-manifest.json",
+    lakefile = "//:lakefile.toml",
+    lean_toolchain = "//:lean-toolchain",
+)
+use_repo(lean, "lean_deps")

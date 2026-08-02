@@ -1,0 +1,28 @@
+# rules_lean/MODULE.bazel
+"""Bazel module definition for rules_lean.
+
+This module provides Bazel build rules for the Lean 4 theorem prover.
+"""
+
+module(
+    name = "rules_lean",
+    version = "0.1.0",
+    compatibility_level = 1,
+)
+
+# Dependencies
+bazel_dep(name = "bazel_skylib", version = "1.7.1")
+bazel_dep(name = "platforms", version = "0.0.11")
+bazel_dep(name = "rules_cc", version = "0.1.1")
+
+# Development toolchain for this module. Consumers configure and register a
+# toolchain through @rules_lean//lean:extensions.bzl.
+lean = use_extension("//lean:extensions.bzl", "lean", dev_dependency = True)
+lean.nix_toolchain(
+    name = "lean4",
+    attr = "lean4_upstream_std",
+    nix_file = "//:nixpkgs.nix",
+    nix_file_deps = ["//:nixpkgs.json"],
+)
+use_repo(lean, "lean4_toolchain")
+register_toolchains("@lean4_toolchain//:all", dev_dependency = True)

@@ -1,0 +1,9 @@
+.idea
+
+# Bazel
+bazel-*
+.bazelrc.user
+.bazelbsp/
+
+# Lake build/cache directories
+.lake/

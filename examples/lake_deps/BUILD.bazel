@@ -1,0 +1,21 @@
+# examples/lake_deps/BUILD.bazel
+load("@rules_lean//lean:defs.bzl", "lean_library", "lean_test")
+
+package(default_visibility = ["//visibility:public"])
+
+# A first-party library that imports the external Batteries package
+# (fetched + built via Lake, exposed as @lean_deps//batteries).
+lean_library(
+    name = "uses_batteries",
+    srcs = ["UsesBatteries.lean"],
+    deps = ["@lean_deps//batteries"],
+)
+
+# A test that calls into Batteries at runtime (exercises both import resolution
+# and linking the Lake-built static library).
+lean_test(
+    name = "uses_batteries_test",
+    srcs = ["UsesBatteriesTest.lean"],
+    size = "small",
+    deps = [":uses_batteries"],
+)

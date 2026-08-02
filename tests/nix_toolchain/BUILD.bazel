@@ -1,0 +1,19 @@
+"""Regression tests for the development Nix-backed Lean toolchain."""
+
+sh_test(
+    name = "gc_root_test",
+    size = "small",
+    srcs = ["gc_root_test.sh"],
+    args = ["$(rlocationpath @lean4_toolchain//:lean_bin)"],
+    data = ["@lean4_toolchain//:lean_bin"],
+    env_inherit = ["PATH"],
+    tags = [
+        "external",
+        "local",
+    ],
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)

@@ -1,0 +1,31 @@
+# examples/lake_deps/MODULE.bazel
+"""Example: consume an external Lean package (Batteries) via Lake.
+
+`lean.deps` reads the committed lake-manifest.json (lockfile), fetches each
+package at its pinned revision, and builds it with `lake build`. The built
+package is exposed as `@lean_deps//<package>` and consumed by ordinary
+lean_library / lean_test targets.
+"""
+
+module(
+    name = "lake_deps_example",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "rules_lean", version = "0.1.0")
+local_path_override(module_name = "rules_lean", path = "../..")
+
+# The local Lean installation must match the version pinned by the dependencies.
+lean = use_extension("@rules_lean//lean:extensions.bzl", "lean")
+lean.local_toolchain(name = "lean4")
+use_repo(lean, "lean4_toolchain")
+register_toolchains("@lean4_toolchain//:all")
+
+# External Lean package dependencies, built via Lake from the lockfile.
+lean.deps(
+    name = "lean_deps",
+    manifest = "//:lake-manifest.json",
+    lakefile = "//:lakefile.toml",
+    lean_toolchain = "//:lean-toolchain",
+)
+use_repo(lean, "lean_deps")

@@ -1,0 +1,8 @@
+name = "lake_transitive_example"
+
+# protobuf transitively requires Lean-zh/binary; `lake update` records both in
+# lake-manifest.json (protobuf inherited=false, binary inherited=true).
+[[require]]
+name = "protobuf"
+git = "https://github.com/Lean-zh/protobuf"
+rev = "45c79938eb2653787ad07dfa22425388c2f2029a"
