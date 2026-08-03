@@ -1,5 +1,7 @@
 # rules_lean
 
+[![CI](https://github.com/pb64-lean/rules_lean/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pb64-lean/rules_lean/actions/workflows/ci.yml) [![Assurance](https://github.com/pb64-lean/rules_lean/actions/workflows/assurance.yml/badge.svg?branch=main)](https://github.com/pb64-lean/rules_lean/actions/workflows/assurance.yml)
+
 Bazel build rules and Bzlmod toolchain configuration for Lean 4.
 
 `rules_lean` compiles Lean modules, links native executables, runs Lean programs
