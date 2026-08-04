@@ -14,3 +14,7 @@ concurrency:
 jobs:
   scan:
     uses: pb64-lean/.github/.github/workflows/assurance.yml@main
+    with:
+      # lean/assurance/testdata holds a deliberate `sorry` fixture used as
+      # lean_assurance_test's expected-to-fail demo.
+      extra_excludes: testdata
