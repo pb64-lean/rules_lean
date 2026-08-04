@@ -27,6 +27,11 @@ load(
     _lean_lake_library = "lean_lake_library",
 )
 load(
+    ":assurance.bzl",
+    _DEFAULT_ALLOWED_AXIOMS = "DEFAULT_ALLOWED_AXIOMS",
+    _lean_assurance_test = "lean_assurance_test",
+)
+load(
     ":c_export.bzl",
     _lean_c_library = "lean_c_library",
 )
@@ -48,6 +53,7 @@ load(
 lean_library = _lean_library
 lean_binary = _lean_binary
 lean_test = _lean_test
+lean_assurance_test = _lean_assurance_test
 lean_runtime_headers = _lean_runtime_headers
 lean_lake_library = _lean_lake_library
 lean_c_library = _lean_c_library
@@ -62,3 +68,4 @@ LeanCExportInfo = _LeanCExportInfo
 
 # Constants
 LEAN_TOOLCHAIN_TYPE = _LEAN_TOOLCHAIN_TYPE
+DEFAULT_ALLOWED_AXIOMS = _DEFAULT_ALLOWED_AXIOMS

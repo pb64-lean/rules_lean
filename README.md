@@ -44,6 +44,7 @@ Load the rules from `@rules_lean//lean:defs.bzl`.
 | `lean_library` | Compiles Lean modules and produces compiled Lean outputs, a static archive, and `CcInfo`. |
 | `lean_binary` | Compiles and links a Lean program as a native executable. |
 | `lean_test` | Compiles and links a Lean program and runs it with `bazel test`; its exit code is the test result. |
+| `lean_assurance_test` | Audits compiled Lean libraries for proof holes, axioms, and trust-boundary surface, with policy-driven failure. |
 
 For example:
 
@@ -65,6 +66,39 @@ lean_test(
 Dependencies may provide Lean compilation information, C/C++ linking
 information, or both. `lean_library` can also generate a C header with
 `hdrs_out` and `c_declarations` for functions exported by Lean code.
+
+### Proof assurance
+
+`lean_assurance_test` audits the compiled `Environment` of its `deps` while
+the generated test binary is compiled, so policy violations fail the build of
+the test target. A passing run prints a human-readable summary plus a JSON
+block (visible with `--test_output=all`).
+
+```starlark
+load("@rules_lean//lean:defs.bzl", "lean_assurance_test")
+
+lean_assurance_test(
+    name = "mylib_assurance",
+    deps = [":mylib"],
+    principal_theorems = ["MyLib.main_theorem"],
+)
+```
+
+Checks, scoped to modules matching `module_prefixes` (default: the direct
+deps' modules):
+
+* Each principal theorem exists, is a theorem, and its axiom dependency
+  closure (`Lean.collectAxioms`) stays within `allowed_axioms` (default:
+  `propext`, `Classical.choice`, `Quot.sound`; `sorryAx` is never allowed).
+* Constants whose dependency closure reaches `sorryAx` fail, as do axioms
+  declared outside the allowed set and dependencies on disallowed axioms.
+* `@[extern]` constants fail unless their module is covered by
+  `allowed_extern_modules`; `unsafe` constants fail only with
+  `fail_on_unsafe = True`; `opaque` constants and `partial` definitions are
+  reported.
+
+See `//lean/assurance/testdata` for a green demo and an expected-to-fail
+example.
 
 ### Portable static runtime
 

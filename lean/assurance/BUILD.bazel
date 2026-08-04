@@ -1,0 +1,16 @@
+# rules_lean/lean/assurance/BUILD.bazel
+"""Assurance driver library for lean_assurance_test.
+
+The RulesLean.Assurance module implements the `run_assurance%` term
+elaborator that audits the Lean Environment at compile time.
+"""
+
+load("//lean:defs.bzl", "lean_library")
+
+package(default_visibility = ["//visibility:public"])
+
+lean_library(
+    name = "assurance",
+    srcs = ["RulesLean/Assurance.lean"],
+    strip_module_prefix = "lean/assurance",
+)

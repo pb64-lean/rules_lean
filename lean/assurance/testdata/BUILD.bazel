@@ -1,0 +1,41 @@
+# rules_lean/lean/assurance/testdata/BUILD.bazel
+"""In-repo demo and validation targets for lean_assurance_test."""
+
+load("//lean:defs.bzl", "lean_assurance_test", "lean_library")
+
+package(default_visibility = ["//visibility:private"])
+
+lean_library(
+    name = "demo",
+    srcs = ["Demo.lean"],
+    strip_module_prefix = "lean/assurance/testdata",
+)
+
+# Green demo: certifies the principal theorem and reports the trust surface
+# (the partial definition `churn` appears in the report but does not fail).
+lean_assurance_test(
+    name = "demo_assurance_test",
+    size = "small",
+    principal_theorems = ["double_add"],
+    deps = [":demo"],
+)
+
+lean_library(
+    name = "holey",
+    srcs = ["Holey.lean"],
+    strip_module_prefix = "lean/assurance/testdata",
+)
+
+# Negative check: this target is expected to FAIL AT BUILD because Holey
+# contains a `sorry`, a disallowed axiom, and a use of that axiom. Tagged
+# manual so `bazel test //...` stays green; run it explicitly to see the
+# policy violations:
+#
+#   bazel test //lean/assurance/testdata:holey_assurance_test
+lean_assurance_test(
+    name = "holey_assurance_test",
+    size = "small",
+    principal_theorems = ["oneEqTwo"],
+    tags = ["manual"],
+    deps = [":holey"],
+)
