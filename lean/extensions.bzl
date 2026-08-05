@@ -18,12 +18,14 @@ def _lean_toolchain_impl(module_ctx):
                     continue
 
             registrations[toolchain.name] = struct(
-                kind = "download",
+                kind = "local" if toolchain.local else "download",
                 version = toolchain.version,
                 url = toolchain.url,
                 sha256 = toolchain.sha256,
-                local = toolchain.local,
+                strip_prefix = toolchain.strip_prefix,
                 lean_home = toolchain.lean_home,
+                # The legacy local=True form predates version enforcement.
+                expected_version = "",
             )
 
         for local_tc in mod.tags.local_toolchain:
@@ -34,6 +36,7 @@ def _lean_toolchain_impl(module_ctx):
             registrations[local_tc.name] = struct(
                 kind = "local",
                 lean_home = local_tc.lean_home,
+                expected_version = local_tc.expected_version,
             )
 
         for nix_tc in mod.tags.nix_toolchain:
@@ -63,6 +66,7 @@ def _lean_toolchain_impl(module_ctx):
             lean_local_toolchain_repository(
                 name = repo_name,
                 lean_home = config.lean_home if config.lean_home else "",
+                expected_version = config.expected_version,
             )
         else:
             lean_toolchain_repository(
@@ -70,6 +74,7 @@ def _lean_toolchain_impl(module_ctx):
                 version = config.version,
                 url = config.url if config.url else "",
                 sha256 = config.sha256 if config.sha256 else "",
+                strip_prefix = config.strip_prefix if config.strip_prefix else "",
             )
 
     # Create Lake dependency hub repositories (one per lean.deps tag).
@@ -80,6 +85,7 @@ def _lean_toolchain_impl(module_ctx):
                 manifest = dep.manifest,
                 lakefile = dep.lakefile,
                 lean_toolchain = dep.lean_toolchain,
+                libraries = dep.libraries,
             )
 
 # Tag classes for the extension
@@ -100,6 +106,9 @@ _toolchain_tag = tag_class(
         "sha256": attr.string(
             doc = "SHA256 checksum of the archive (optional).",
         ),
+        "strip_prefix": attr.string(
+            doc = "Top-level directory to strip from a custom archive.",
+        ),
         "local": attr.bool(
             doc = "Use local toolchain instead of downloading.",
             default = False,
@@ -119,6 +128,9 @@ _local_toolchain_tag = tag_class(
         ),
         "lean_home": attr.string(
             doc = "Path to Lean installation. If empty, finds via elan/PATH.",
+        ),
+        "expected_version": attr.string(
+            doc = "Optional Lean version required from the resolved installation.",
         ),
     },
 )
@@ -166,6 +178,9 @@ _deps_tag = tag_class(
         "lean_toolchain": attr.label(
             doc = "Optional lean-toolchain file to vendor into the Lake workspace.",
             allow_single_file = True,
+        ),
+        "libraries": attr.string_dict(
+            doc = "Explicit manifest-package to lean_lib mapping. Required for lakefile.lean or ambiguous TOML packages.",
         ),
     },
 )

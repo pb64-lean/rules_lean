@@ -16,7 +16,23 @@ lean_library(
 lean_assurance_test(
     name = "demo_assurance_test",
     size = "small",
+    policy_mode = "exact",
     principal_theorems = ["double_add"],
+    principal_theorem_types = {
+        "double_add": "∀ (m n : Nat), double (m + n) = double m + double n",
+    },
+    allowed_axioms = [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+    ],
+    module_prefixes = ["Demo"],
+    expected_unsafe_constants = [],
+    expected_partial_definitions = ["churn"],
+    expected_opaque_constants = [],
+    expected_implemented_by = {},
+    expected_extern_declarations = {},
+    expected_native_targets = [],
     deps = [":demo"],
 )
 
@@ -35,7 +51,21 @@ lean_library(
 lean_assurance_test(
     name = "holey_assurance_test",
     size = "small",
+    policy_mode = "exact",
     principal_theorems = ["oneEqTwo"],
+    principal_theorem_types = {"oneEqTwo": "1 = 2"},
+    allowed_axioms = [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+    ],
+    module_prefixes = ["Holey"],
+    expected_unsafe_constants = [],
+    expected_partial_definitions = [],
+    expected_opaque_constants = [],
+    expected_implemented_by = {},
+    expected_extern_declarations = {},
+    expected_native_targets = [],
     tags = ["manual"],
     deps = [":holey"],
 )

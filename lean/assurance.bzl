@@ -1,22 +1,14 @@
-# rules_lean/lean/assurance.bzl
-"""lean_assurance_test macro implementation.
+"""Compile-time assurance auditing for Lean libraries.
 
-lean_assurance_test audits compiled Lean 4 libraries for proof holes
-(`sorry`), axioms, and trust-boundary surface (`unsafe`, `@[extern]`,
-`opaque`, `partial`), with policy-driven failure.
-
-The macro generates a Main module that imports the audited libraries plus
-the assurance driver (//lean/assurance) and elaborates
-`run_assurance% "<json config>"`. The audit runs at *compile* time against
-the full Lean Environment: policy violations fail elaboration (the test
-target is red at build), while a passing audit embeds the report as a
-string constant that the test binary prints (visible with --test_output).
+The legacy policy remains available during migration.  Exact policy is a
+closed-world contract: theorem statements and every reported trust-boundary
+inventory must match the BUILD declaration in both directions.
 """
 
-load(":providers.bzl", "LeanInfo")
+load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load(":providers.bzl", "LeanAssuranceInfo", "LeanInfo", "LeanNativeClosureInfo")
 load(":test.bzl", "lean_test")
 
-# Axioms the Lean 4 standard library itself relies on; the default policy.
 DEFAULT_ALLOWED_AXIOMS = [
     "propext",
     "Classical.choice",
@@ -24,37 +16,122 @@ DEFAULT_ALLOWED_AXIOMS = [
 ]
 
 def _sanitize_module_name(name):
-    """Turn a Bazel target name into a valid Lean module identifier."""
     sanitized = name.replace("-", "_").replace(".", "_")
     if sanitized[0].isdigit():
         sanitized = "M" + sanitized
     return sanitized
 
+def _normalize_label(label):
+    value = str(label)
+    # Bazel renders canonical external labels with two at-signs.  The policy
+    # format uses one stable leading at-sign for both WORKSPACE and Bzlmod.
+    if value.startswith("@@//"):
+        return value[2:]
+    return value[1:] if value.startswith("@@") else value
+
+def _as_list(value):
+    return value.to_list() if type(value) == "depset" else value
+
+def _native_closure_aspect_impl(target, ctx):
+    transitive_targets = []
+    transitive_sources = []
+    transitive_links = []
+    for attr_name in ["deps", "implementation_deps", "exports"]:
+        if not hasattr(ctx.rule.attr, attr_name):
+            continue
+        values = getattr(ctx.rule.attr, attr_name)
+        if type(values) != "list":
+            values = [values]
+        for dep in values:
+            if LeanNativeClosureInfo in dep:
+                info = dep[LeanNativeClosureInfo]
+                transitive_targets.append(info.targets)
+                transitive_sources.append(info.sources)
+                transitive_links.append(info.link_artifacts)
+
+    direct_targets = []
+    direct_sources = []
+    direct_links = []
+    # Ordinary lean_library targets synthesize CcInfo for their own object
+    # files.  Those are not a foreign boundary.  A Lake package deliberately
+    # has no module_names, though, and its archive is a native dependency.
+    is_lean_output = LeanInfo in target and target[LeanInfo].module_names
+    if CcInfo in target and not is_lean_output:
+        direct_targets.append(_normalize_label(target.label))
+        for attr_name in ["srcs", "hdrs", "textual_hdrs"]:
+            if hasattr(ctx.rule.files, attr_name):
+                direct_sources.extend([f.path for f in getattr(ctx.rule.files, attr_name)])
+        cc = target[CcInfo]
+        direct_sources.extend([f.path for f in _as_list(cc.compilation_context.headers)])
+        for linker_input in _as_list(cc.linking_context.linker_inputs):
+            direct_links.extend([f.path for f in _as_list(linker_input.additional_inputs)])
+            for library in _as_list(linker_input.libraries):
+                for field in ["static_library", "pic_static_library", "dynamic_library", "interface_library"]:
+                    artifact = getattr(library, field) if hasattr(library, field) else None
+                    if artifact != None:
+                        direct_links.append(artifact.path)
+
+    return [LeanNativeClosureInfo(
+        targets = depset(direct_targets, transitive = transitive_targets),
+        sources = depset(direct_sources, transitive = transitive_sources),
+        link_artifacts = depset(direct_links, transitive = transitive_links),
+    )]
+
+_native_closure_aspect = aspect(
+    implementation = _native_closure_aspect_impl,
+    attr_aspects = ["deps", "implementation_deps", "exports"],
+    provides = [LeanNativeClosureInfo],
+)
+
 def _lean_assurance_main_impl(ctx):
-    """Generate the Main module that drives the compile-time audit."""
     modules = []
+    native_targets_transitive = []
+    native_sources_transitive = []
+    native_links_transitive = []
     for dep in ctx.attr.deps:
         for module in dep[LeanInfo].module_names:
             if module not in modules:
                 modules.append(module)
+        if LeanNativeClosureInfo in dep:
+            native = dep[LeanNativeClosureInfo]
+            native_targets_transitive.append(native.targets)
+            native_sources_transitive.append(native.sources)
+            native_links_transitive.append(native.link_artifacts)
     if not modules:
         fail("lean_assurance_test '%s': deps provide no Lean modules" % ctx.label)
 
-    # By default the audited scope is exactly the direct deps' modules.
-    prefixes = ctx.attr.module_prefixes if ctx.attr.module_prefixes else modules
+    native_targets = sorted(depset(transitive = native_targets_transitive).to_list())
+    native_sources = sorted(depset(transitive = native_sources_transitive).to_list())
+    native_links = sorted(depset(transitive = native_links_transitive).to_list())
+    if ctx.attr.policy_mode == "exact":
+        expected_native = sorted(ctx.attr.expected_native_targets)
+        if native_targets != expected_native:
+            missing = [x for x in expected_native if x not in native_targets]
+            unexpected = [x for x in native_targets if x not in expected_native]
+            fail("lean_assurance_test '%s': native target inventory mismatch; missing=%s unexpected=%s" %
+                 (ctx.label, missing, unexpected))
 
+    prefixes = ctx.attr.module_prefixes if ctx.attr.module_prefixes else modules
     config = json.encode(struct(
         target = ctx.attr.target_label,
+        policy_mode = ctx.attr.policy_mode,
         principal_theorems = ctx.attr.principal_theorems,
+        principal_theorem_types = ctx.attr.principal_theorem_types,
         allowed_axioms = ctx.attr.allowed_axioms,
         allowed_extern_modules = ctx.attr.allowed_extern_modules,
         module_prefixes = prefixes,
         fail_on_unsafe = ctx.attr.fail_on_unsafe,
+        expected_unsafe_constants = ctx.attr.expected_unsafe_constants,
+        expected_partial_definitions = ctx.attr.expected_partial_definitions,
+        expected_opaque_constants = ctx.attr.expected_opaque_constants,
+        expected_implemented_by = ctx.attr.expected_implemented_by,
+        expected_extern_declarations = ctx.attr.expected_extern_declarations,
+        expected_native_targets = ctx.attr.expected_native_targets,
+        actual_native_targets = native_targets,
+        native_sources = native_sources,
+        native_link_artifacts = native_links,
     ))
-
-    # Embed the JSON as a Lean string literal.
     escaped = config.replace("\\", "\\\\").replace('"', '\\"')
-
     content = "\n".join(
         ["import " + module for module in modules] + [
             "import RulesLean.Assurance",
@@ -66,101 +143,174 @@ def _lean_assurance_main_impl(ctx):
             "",
         ],
     )
-
     main = ctx.actions.declare_file(_sanitize_module_name(ctx.label.name) + ".lean")
     ctx.actions.write(output = main, content = content)
     return [DefaultInfo(files = depset([main]))]
 
 _lean_assurance_main = rule(
     implementation = _lean_assurance_main_impl,
-    doc = "Generates the audit-driver Main.lean for lean_assurance_test.",
     attrs = {
         "deps": attr.label_list(
-            doc = "Lean libraries whose modules are imported and audited.",
             providers = [LeanInfo],
             mandatory = True,
+            aspects = [_native_closure_aspect],
         ),
-        "principal_theorems": attr.string_list(
-            doc = "Fully qualified theorem names to certify.",
-        ),
-        "allowed_axioms": attr.string_list(
-            doc = "Axioms tolerated in dependency closures.",
-        ),
-        "allowed_extern_modules": attr.string_list(
-            doc = "Module-name prefixes allowed to contain @[extern] constants.",
-        ),
-        "module_prefixes": attr.string_list(
-            doc = "Module-name prefixes to scan; defaults to the deps' modules.",
-        ),
-        "fail_on_unsafe": attr.bool(
-            doc = "Whether unsafe constants are violations rather than report entries.",
-            default = False,
-        ),
-        "target_label": attr.string(
-            doc = "Label of the assurance test, used in the report header.",
-        ),
+        "policy_mode": attr.string(values = ["legacy", "exact"]),
+        "principal_theorems": attr.string_list(),
+        "principal_theorem_types": attr.string_dict(),
+        "allowed_axioms": attr.string_list(),
+        "allowed_extern_modules": attr.string_list(),
+        "module_prefixes": attr.string_list(),
+        "fail_on_unsafe": attr.bool(),
+        "expected_unsafe_constants": attr.string_list(),
+        "expected_partial_definitions": attr.string_list(),
+        "expected_opaque_constants": attr.string_list(),
+        "expected_implemented_by": attr.string_dict(),
+        "expected_extern_declarations": attr.string_dict(),
+        "expected_native_targets": attr.string_list(),
+        "target_label": attr.string(),
     },
 )
+
+def _assurance_manifest_impl(ctx):
+    text_out = ctx.actions.declare_file(ctx.attr.basename + ".assurance.txt")
+    json_out = ctx.actions.declare_file(ctx.attr.basename + ".assurance.json")
+    executable = ctx.executable.audit
+    ctx.actions.run_shell(
+        inputs = ctx.attr.audit[DefaultInfo].default_runfiles.files,
+        tools = [executable],
+        outputs = [text_out, json_out],
+        command = '''set -eu
+"{audit}" > "{text}"
+awk 'seen {{ print }} /^--- JSON ---$/ {{ seen=1 }}' "{text}" > "{json}"
+test -s "{json}"
+'''.format(audit = executable.path, text = text_out.path, json = json_out.path),
+        mnemonic = "LeanAssuranceManifest",
+        progress_message = "Writing assurance manifest for %s" % ctx.label,
+    )
+    return [
+        DefaultInfo(files = depset([text_out, json_out])),
+        LeanAssuranceInfo(text = text_out, json = json_out),
+    ]
+
+_assurance_manifest = rule(
+    implementation = _assurance_manifest_impl,
+    attrs = {
+        "audit": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "basename": attr.string(mandatory = True),
+    },
+)
+
+def _duplicates(values):
+    seen = {}
+    duplicates = []
+    for value in values:
+        if value in seen and value not in duplicates:
+            duplicates.append(value)
+        seen[value] = True
+    return sorted(duplicates)
+
+def _require_explicit(name, value):
+    if value == None:
+        fail("lean_assurance_test exact policy requires explicit `%s`" % name)
 
 def lean_assurance_test(
         name,
         deps,
-        principal_theorems = [],
-        allowed_axioms = DEFAULT_ALLOWED_AXIOMS,
-        allowed_extern_modules = [],
-        module_prefixes = [],
-        fail_on_unsafe = False,
+        policy_mode = "legacy",
+        principal_theorems = None,
+        principal_theorem_types = None,
+        allowed_axioms = None,
+        allowed_extern_modules = None,
+        module_prefixes = None,
+        fail_on_unsafe = None,
+        expected_unsafe_constants = None,
+        expected_partial_definitions = None,
+        expected_opaque_constants = None,
+        expected_implemented_by = None,
+        expected_extern_declarations = None,
+        expected_native_targets = None,
         tags = [],
         visibility = None,
         **kwargs):
-    """Audits compiled Lean libraries for proof holes and trust surface.
+    """Audits compiled Lean code under a legacy or exact policy.
 
-    The audit runs while the generated test binary is compiled, so policy
-    violations fail the build of the test target. A passing run prints a
-    human-readable summary plus a JSON block (see --test_output=all).
-
-    Checks:
-      * Each principal theorem exists, is a theorem, and its axiom
-        dependency closure stays within allowed_axioms.
-      * Environment-wide, over every module matching module_prefixes
-        (default: the direct deps' modules): constants depending on
-        `sorryAx` fail; axioms declared outside allowed_axioms fail;
-        dependencies on disallowed axioms fail; `@[extern]` constants fail
-        unless their module is covered by allowed_extern_modules; `unsafe`
-        constants fail only when fail_on_unsafe is set; `opaque` constants
-        and `partial` definitions are reported.
-
-    Example:
-        lean_assurance_test(
-            name = "mylib_assurance",
-            deps = [":mylib"],
-            principal_theorems = ["MyLib.main_theorem"],
-        )
-
-    Args:
-        name: Test target name.
-        deps: Lean libraries to audit (their modules are imported).
-        principal_theorems: Fully qualified theorem names to certify.
-        allowed_axioms: Axioms tolerated in dependency closures. `sorryAx`
-            is never allowed, even if listed.
-        allowed_extern_modules: Module-name prefixes allowed to contain
-            @[extern] constants.
-        module_prefixes: Module-name prefixes restricting the scan;
-            defaults to the modules of the direct deps.
-        fail_on_unsafe: Treat `unsafe` constants as violations.
-        tags: Forwarded to the generated targets.
-        visibility: Forwarded to the test target.
-        **kwargs: Additional lean_test attributes (size, timeout, env, ...).
+    Exact mode requires every policy field explicitly.  It rejects additions
+    and removals from all inventories and definitionally checks each principal
+    theorem against `principal_theorem_types`.
     """
+    if policy_mode not in ["legacy", "exact"]:
+        fail("lean_assurance_test policy_mode must be 'legacy' or 'exact'")
+
+    exact_values = {
+        "principal_theorem_types": principal_theorem_types,
+        "expected_unsafe_constants": expected_unsafe_constants,
+        "expected_partial_definitions": expected_partial_definitions,
+        "expected_opaque_constants": expected_opaque_constants,
+        "expected_implemented_by": expected_implemented_by,
+        "expected_extern_declarations": expected_extern_declarations,
+        "expected_native_targets": expected_native_targets,
+    }
+    if policy_mode == "exact":
+        for field, value in exact_values.items():
+            _require_explicit(field, value)
+        _require_explicit("principal_theorems", principal_theorems)
+        _require_explicit("allowed_axioms", allowed_axioms)
+        _require_explicit("module_prefixes", module_prefixes)
+        if allowed_extern_modules != None:
+            fail("exact policy uses expected_extern_declarations, not allowed_extern_modules")
+        if fail_on_unsafe != None:
+            fail("exact policy uses expected_unsafe_constants, not fail_on_unsafe")
+        theorem_keys = sorted(principal_theorem_types.keys())
+        if sorted(principal_theorems) != theorem_keys:
+            fail("principal_theorem_types keys must exactly match principal_theorems")
+    else:
+        supplied = [field for field, value in exact_values.items() if value != None]
+        if supplied:
+            fail("legacy policy does not accept exact-policy attributes: %s" % ", ".join(sorted(supplied)))
+        principal_theorems = principal_theorems if principal_theorems != None else []
+        allowed_axioms = allowed_axioms if allowed_axioms != None else DEFAULT_ALLOWED_AXIOMS
+        allowed_extern_modules = allowed_extern_modules if allowed_extern_modules != None else []
+        module_prefixes = module_prefixes if module_prefixes != None else []
+        fail_on_unsafe = fail_on_unsafe if fail_on_unsafe != None else False
+        principal_theorem_types = {}
+        expected_unsafe_constants = []
+        expected_partial_definitions = []
+        expected_opaque_constants = []
+        expected_implemented_by = {}
+        expected_extern_declarations = {}
+        expected_native_targets = []
+
+    for field, values in {
+        "principal_theorems": principal_theorems,
+        "allowed_axioms": allowed_axioms,
+        "module_prefixes": module_prefixes,
+        "expected_unsafe_constants": expected_unsafe_constants,
+        "expected_partial_definitions": expected_partial_definitions,
+        "expected_opaque_constants": expected_opaque_constants,
+        "expected_native_targets": expected_native_targets,
+    }.items():
+        duplicates = _duplicates(values)
+        if duplicates:
+            fail("lean_assurance_test `%s` contains duplicates: %s" % (field, duplicates))
+
     main_name = name + "_assurance_main"
     _lean_assurance_main(
         name = main_name,
         deps = deps,
+        policy_mode = policy_mode,
         principal_theorems = principal_theorems,
+        principal_theorem_types = principal_theorem_types,
         allowed_axioms = allowed_axioms,
-        allowed_extern_modules = allowed_extern_modules,
+        allowed_extern_modules = allowed_extern_modules if allowed_extern_modules != None else [],
         module_prefixes = module_prefixes,
-        fail_on_unsafe = fail_on_unsafe,
+        fail_on_unsafe = fail_on_unsafe if fail_on_unsafe != None else False,
+        expected_unsafe_constants = expected_unsafe_constants,
+        expected_partial_definitions = expected_partial_definitions,
+        expected_opaque_constants = expected_opaque_constants,
+        expected_implemented_by = expected_implemented_by,
+        expected_extern_declarations = expected_extern_declarations,
+        expected_native_targets = expected_native_targets,
         target_label = "//%s:%s" % (native.package_name(), name),
         tags = tags,
         visibility = ["//visibility:private"],
@@ -169,10 +319,16 @@ def lean_assurance_test(
         name = name,
         srcs = [":" + main_name],
         deps = deps + [Label("//lean/assurance")],
-        # Module names for the generated source are package-relative, so the
-        # driver Main's module name is just the (sanitized) target name.
         strip_module_prefix = native.package_name(),
         tags = tags,
         visibility = visibility,
         **kwargs
+    )
+    _assurance_manifest(
+        name = name + "_manifest",
+        audit = ":" + name,
+        basename = name,
+        testonly = True,
+        tags = tags,
+        visibility = visibility,
     )

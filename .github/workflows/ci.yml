@@ -17,3 +17,24 @@ concurrency:
 jobs:
   test:
     uses: pb64-lean/.github/.github/workflows/bazel-ci.yml@main
+    with:
+      post_bazel: build //lean/assurance/testdata:demo_assurance_test_manifest
+
+  examples:
+    name: ${{ matrix.workspace }}
+    runs-on: [self-hosted, nixos, lean-hermetic]
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        workspace:
+          - examples/basic_lean
+          - examples/download_toolchain
+          - examples/lake_deps
+          - examples/lake_transitive
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test standalone workspace
+        working-directory: ${{ matrix.workspace }}
+        run: bazel test //... --test_output=errors --color=yes --curses=no --jobs=24 --local_resources=memory=40960

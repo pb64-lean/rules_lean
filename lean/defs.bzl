@@ -38,8 +38,10 @@ load(
 load(
     ":providers.bzl",
     _LeanCExportInfo = "LeanCExportInfo",
+    _LeanAssuranceInfo = "LeanAssuranceInfo",
     _LeanInfo = "LeanInfo",
     _LeanLibraryInfo = "LeanLibraryInfo",
+    _LeanNativeClosureInfo = "LeanNativeClosureInfo",
     _LeanToolchainInfo = "LeanToolchainInfo",
 )
 load(
@@ -65,6 +67,8 @@ LeanInfo = _LeanInfo
 LeanLibraryInfo = _LeanLibraryInfo
 LeanToolchainInfo = _LeanToolchainInfo
 LeanCExportInfo = _LeanCExportInfo
+LeanAssuranceInfo = _LeanAssuranceInfo
+LeanNativeClosureInfo = _LeanNativeClosureInfo
 
 # Constants
 LEAN_TOOLCHAIN_TYPE = _LEAN_TOOLCHAIN_TYPE

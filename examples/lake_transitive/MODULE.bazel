@@ -17,7 +17,7 @@ local_path_override(module_name = "rules_lean", path = "../..")
 # protobuf pins Lean v4.27.0; the toolchain is selected to match via the
 # ELAN_TOOLCHAIN repo env in .bazelrc.
 lean = use_extension("@rules_lean//lean:extensions.bzl", "lean")
-lean.local_toolchain(name = "lean4")
+lean.local_toolchain(name = "lean4", expected_version = "4.27.0")
 use_repo(lean, "lean4_toolchain")
 register_toolchains("@lean4_toolchain//:all")
 
@@ -26,5 +26,9 @@ lean.deps(
     manifest = "//:lake-manifest.json",
     lakefile = "//:lakefile.toml",
     lean_toolchain = "//:lean-toolchain",
+    libraries = {
+        "binary": "Binary",
+        "protobuf": "Protobuf",
+    },
 )
 use_repo(lean, "lean_deps")

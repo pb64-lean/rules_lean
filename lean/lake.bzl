@@ -38,6 +38,11 @@ def _lean_lake_workspace_impl(ctx):
     if not toolchain.lake:
         fail("lean_lake_workspace requires a Lean toolchain that provides `lake`; " +
              "configure the active toolchain with a lake executable.")
+    if ctx.attr.expected_lean_version:
+        actual_version = toolchain.version[1:] if toolchain.version.startswith("v") else toolchain.version
+        if actual_version != ctx.attr.expected_lean_version:
+            fail("lean_lake_workspace toolchain mismatch: lockfile workspace requires Lean %s, registered toolchain is %s" %
+                 (ctx.attr.expected_lean_version, toolchain.version))
 
     # Per package: the oleans dir (for LEAN_PATH) and the static archive (for linking).
     lib_dirs = {}
@@ -55,7 +60,10 @@ def _lean_lake_workspace_impl(ctx):
     # Each package's own lakefile (read from its path) still supplies its config,
     # and a path-required transitive dep is resolved locally (no re-fetch).
     synthetic = 'name = "rules_lean_deps"\n\n' + "\n".join([
-        '[[require]]\nname = "{p}"\npath = ".lake/packages/{p}"\n'.format(p = p)
+        '[[require]]\nname = "{p}"\npath = ".lake/packages/{p}{subdir}"\n'.format(
+            p = p,
+            subdir = "/" + ctx.attr.package_subdirs[p] if ctx.attr.package_subdirs[p] else "",
+        )
         for p in ctx.attr.packages
     ])
     lakefile_gen = ctx.actions.declare_file(ctx.label.name + ".lakefile.toml")
@@ -72,16 +80,30 @@ def _lean_lake_workspace_impl(ctx):
     pkg_src_root = ctx.file.manifest.dirname + "/packages"
 
     # Capture runs after `cd "$W"`, so reference outputs via the saved execroot.
-    # Prefer <lib>/lean when present; otherwise capture <lib>. Copy the first static
-    # archive to a stable output path, or emit an empty archive when none is built.
+    # Prefer <lib>/lean when present; otherwise capture <lib>.  The selected
+    # lean_lib name determines one exact archive; never silently pick another
+    # archive or manufacture an empty one.
     capture = "\n".join([
         "\n".join([
-            'LIBDIR="$W/.lake/packages/{pkg}/.lake/build/lib"'.format(pkg = pkg),
+            'LIBDIR="$W/.lake/packages/{pkg}{subdir}/.lake/build/lib"'.format(
+                pkg = pkg,
+                subdir = "/" + ctx.attr.package_subdirs[pkg] if ctx.attr.package_subdirs[pkg] else "",
+            ),
             'mkdir -p "$EXECROOT/{out}"'.format(out = lib_dirs[pkg].path),
             'if [ -d "$LIBDIR/lean" ]; then SRC="$LIBDIR/lean"; else SRC="$LIBDIR"; fi',
-            '[ -d "$SRC" ] && cp -RL "$SRC/." "$EXECROOT/{out}/" || true'.format(out = lib_dirs[pkg].path),
-            'A="$(ls "$LIBDIR"/lib*.a 2>/dev/null | head -1 || true)"',
-            'if [ -n "$A" ]; then cp "$A" "$EXECROOT/{a}"; else ar rcs "$EXECROOT/{a}"; fi'.format(a = static_libs[pkg].path),
+            'if [ ! -d "$SRC" ]; then echo "missing Lake library directory for {pkg}: $SRC" >&2; exit 1; fi'.format(pkg = pkg),
+            'cp -RL "$SRC/." "$EXECROOT/{out}/"'.format(out = lib_dirs[pkg].path),
+            'A_PLAIN="$LIBDIR/lib{lib}.a"'.format(lib = ctx.attr.library_names[pkg]),
+            'A_SCOPED="$LIBDIR/lib{pkg}_{lib}.a"'.format(pkg = pkg, lib = ctx.attr.library_names[pkg]),
+            'if [ -f "$A_PLAIN" ] && [ -f "$A_SCOPED" ] && [ "$A_PLAIN" != "$A_SCOPED" ]; then echo "ambiguous selected Lake archive for {pkg}/{lib}: $A_PLAIN and $A_SCOPED" >&2; exit 1; fi'.format(
+                pkg = pkg,
+                lib = ctx.attr.library_names[pkg],
+            ),
+            'if [ -f "$A_PLAIN" ]; then A="$A_PLAIN"; elif [ -f "$A_SCOPED" ]; then A="$A_SCOPED"; else echo "missing selected Lake archive for {pkg}/{lib}; expected $A_PLAIN or $A_SCOPED" >&2; find "$LIBDIR" -maxdepth 1 -name "*.a" -print >&2 || true; exit 1; fi'.format(
+                pkg = pkg,
+                lib = ctx.attr.library_names[pkg],
+            ),
+            'cp "$A" "$EXECROOT/{a}"'.format(a = static_libs[pkg].path),
         ])
         for pkg in ctx.attr.packages
     ])
@@ -144,8 +166,11 @@ lean_lake_workspace = rule(
     attrs = {
         "manifest": attr.label(mandatory = True, allow_single_file = True, doc = "The committed lake-manifest.json (lockfile); its directory roots the fetched sources."),
         "lean_toolchain_file": attr.label(allow_single_file = True, doc = "Optional lean-toolchain file copied into the workspace."),
+        "expected_lean_version": attr.string(doc = "Lean version parsed from the workspace lean-toolchain pin."),
         "package_srcs": attr.label_list(allow_files = True, doc = "All fetched package sources (glob of packages/**)."),
         "packages": attr.string_list(mandatory = True, doc = "All package names in the manifest (one olean dir + archive each)."),
+        "package_subdirs": attr.string_dict(mandatory = True, doc = "Manifest package name to source subdirectory."),
+        "library_names": attr.string_dict(mandatory = True, doc = "Manifest package name to selected lean_lib name."),
         "build_targets": attr.string_list(mandatory = True, doc = "Lake targets to build, e.g. ['Protobuf:static', 'Binary:static']."),
     },
     toolchains = [_TOOLCHAIN_TYPE],

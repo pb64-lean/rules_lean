@@ -65,6 +65,23 @@ LeanCExportInfo = provider(
     },
 )
 
+LeanNativeClosureInfo = provider(
+    doc = "Native-code inputs reachable from a target through dependency edges.",
+    fields = {
+        "targets": "depset of normalized Bazel labels that contribute native code",
+        "sources": "depset of native source/header paths visible on those targets",
+        "link_artifacts": "depset of native link-artifact paths visible on those targets",
+    },
+)
+
+LeanAssuranceInfo = provider(
+    doc = "Machine- and human-readable outputs of a passing assurance audit.",
+    fields = {
+        "text": "Human-readable assurance report File",
+        "json": "Machine-readable assurance report File",
+    },
+)
+
 def _merge_lean_info(deps):
     """Merge LeanInfo from multiple dependencies into combined depsets."""
     transitive_oleans = []

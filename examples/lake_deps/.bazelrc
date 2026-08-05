@@ -1,5 +1,6 @@
 # Minimal Bazel config for the Lake-dependencies example.
 common --enable_bzlmod
+common --repo_env=ELAN_TOOLCHAIN=leanprover/lean4:v4.26.0
 
 # macOS deployment target for the host C/C++ toolchain.
 build --macos_minimum_os=13.0

@@ -9,29 +9,35 @@ _LEAN4_RELEASES = {
     "v4.3.0": {
         "linux-x86_64": {
             "url": "https://github.com/leanprover/lean4/releases/download/v4.3.0/lean-4.3.0-linux.tar.zst",
-            "sha256": "",  # Fill in actual SHA256
+            "sha256": "9b9f4d27e1a2b91cfb216bcacde5001b8fde01bf90a907264b2a4d48b3967612",
+            "strip_prefix": "lean-4.3.0-linux",
         },
         "darwin-x86_64": {
             "url": "https://github.com/leanprover/lean4/releases/download/v4.3.0/lean-4.3.0-darwin.tar.zst",
-            "sha256": "",
+            "sha256": "626b893a9e3d74ee58a24d13e43b5ef440897f6ae45aa9ea2a926438935e3e48",
+            "strip_prefix": "lean-4.3.0-darwin",
         },
         "darwin-aarch64": {
-            "url": "https://github.com/leanprover/lean4/releases/download/v4.3.0/lean-4.3.0-darwin-arm64.tar.zst",
-            "sha256": "",
+            "url": "https://github.com/leanprover/lean4/releases/download/v4.3.0/lean-4.3.0-darwin_aarch64.tar.zst",
+            "sha256": "e6a212f41c9775dc3dc9c95144c6e8a66c016fa62fd696ee6312c45f955743b4",
+            "strip_prefix": "lean-4.3.0-darwin_aarch64",
         },
     },
     "v4.14.0": {
         "linux-x86_64": {
             "url": "https://github.com/leanprover/lean4/releases/download/v4.14.0/lean-4.14.0-linux.tar.zst",
-            "sha256": "",
+            "sha256": "320f18e7d58271d95fced740522b5a5ed41b85b2af5bf0e8ab9a8dbc380e450a",
+            "strip_prefix": "lean-4.14.0-linux",
         },
         "darwin-x86_64": {
             "url": "https://github.com/leanprover/lean4/releases/download/v4.14.0/lean-4.14.0-darwin.tar.zst",
-            "sha256": "",
+            "sha256": "183d70900bb39f74cba97002e1980419bd26e5f47a19b22e93176f122b2f7b7d",
+            "strip_prefix": "lean-4.14.0-darwin",
         },
         "darwin-aarch64": {
-            "url": "https://github.com/leanprover/lean4/releases/download/v4.14.0/lean-4.14.0-darwin-arm64.tar.zst",
-            "sha256": "",
+            "url": "https://github.com/leanprover/lean4/releases/download/v4.14.0/lean-4.14.0-darwin_aarch64.tar.zst",
+            "sha256": "ec68b843ed1baf27a1908a51d930e3b272eedb4ce9c89414b7eac7692ba23597",
+            "strip_prefix": "lean-4.14.0-darwin_aarch64",
         },
     },
 }
@@ -48,6 +54,24 @@ def _portable_runtime_attr(repository_ctx, toolchain_root):
     relative_path = "lib/lean/libleanportable.a"
     path = toolchain_root + "/" + relative_path if toolchain_root else relative_path
     return render_portable_runtime_attr(repository_ctx.path(path).exists)
+
+def _leanchecker_target(has_checker):
+    if not has_checker:
+        return ""
+    return '''filegroup(
+    name = "leanchecker_bin",
+    srcs = ["bin/leanchecker"],
+)
+
+'''
+
+def _leanchecker_attr(has_checker):
+    return '    leanchecker = ":leanchecker_bin",\n' if has_checker else ""
+
+def _leanc_source(repository_ctx, toolchain_root):
+    """Prefer the real compiler over elan's PATH-dependent shell wrapper."""
+    prefix = toolchain_root + "/" if toolchain_root else ""
+    return "bin/leanc.orig" if repository_ctx.path(prefix + "bin/leanc.orig").exists else "bin/leanc"
 
 def _detect_platform(repository_ctx):
     """Detect the current platform."""
@@ -75,59 +99,91 @@ def _detect_platform(repository_ctx):
     
     return os_type + "-" + arch_type
 
+def _shared_library_extension(repository_ctx):
+    os_name = repository_ctx.os.name.lower()
+    return "dylib" if "mac" in os_name or "darwin" in os_name else "so"
+
+def _normalize_version(version):
+    return version[1:] if version.startswith("v") else version
+
+def _parse_lean_version(output):
+    """Extract `4.x.y...` from Lean's stable `--version` output."""
+    marker = "version "
+    if marker not in output:
+        fail("Could not parse Lean version output: %s" % output.strip())
+    version = output.split(marker, 1)[1].split(",", 1)[0].split(")", 1)[0].strip()
+    if not version:
+        fail("Could not parse Lean version output: %s" % output.strip())
+    return version
+
+def _lean_version(repository_ctx, lean_executable):
+    result = repository_ctx.execute([lean_executable, "--version"])
+    if result.return_code != 0:
+        fail("Failed to execute %s --version:\n%s" % (lean_executable, result.stderr))
+    return _parse_lean_version(result.stdout)
+
+def _validate_sha256(digest, context):
+    hexdigits = "0123456789abcdefABCDEF"
+    if len(digest) != 64 or any([c not in hexdigits for c in digest.elems()]):
+        fail("%s must be a 64-character hexadecimal SHA-256 digest" % context)
+
+def _validate_installation(repository_ctx, root, expected_version = ""):
+    """Validate the common filesystem contract of every Lean toolchain kind."""
+    prefix = root + "/" if root else ""
+    required = [
+        "bin/lean",
+        "bin/leanc",
+        "bin/lake",
+        "include/lean/lean.h",
+        "lib/lean",
+        "lib/lean/libleanshared.%s" % _shared_library_extension(repository_ctx),
+    ]
+    missing = [p for p in required if not repository_ctx.path(prefix + p).exists]
+    if missing:
+        fail("Invalid Lean toolchain root %s; missing: %s" % (root or ".", ", ".join(missing)))
+    actual = _lean_version(repository_ctx, prefix + "bin/lean")
+    if expected_version and _normalize_version(actual) != _normalize_version(expected_version):
+        fail("Lean toolchain version mismatch: expected %s, got %s" % (expected_version, actual))
+    return actual
+
 def _lean_toolchain_repository_impl(repository_ctx):
     """Implementation of lean_toolchain_repository."""
     
     version = repository_ctx.attr.version
     platform = _detect_platform(repository_ctx)
-    
-    # Get release info
-    if version not in _LEAN4_RELEASES:
-        fail("Unknown Lean version: " + version)
-    
-    releases = _LEAN4_RELEASES[version]
-    if platform not in releases:
-        fail("No release available for platform: " + platform)
-    
-    release = releases[platform]
+
+    custom = bool(repository_ctx.attr.url or repository_ctx.attr.sha256 or repository_ctx.attr.strip_prefix)
+    if custom and not (repository_ctx.attr.url and repository_ctx.attr.sha256 and repository_ctx.attr.strip_prefix):
+        fail("A custom Lean archive requires url, sha256, and strip_prefix together")
+    if not custom:
+        if version not in _LEAN4_RELEASES:
+            fail("Unknown Lean version %s; provide url, sha256, and strip_prefix for a custom release" % version)
+        releases = _LEAN4_RELEASES[version]
+        if platform not in releases:
+            fail("No release available for platform: " + platform)
+        release = releases[platform]
     
     # Download and extract
     repository_ctx.report_progress("Downloading Lean %s for %s" % (version, platform))
     
-    if repository_ctx.attr.url:
-        url = repository_ctx.attr.url
-    else:
-        url = release["url"]
-    
-    # Handle .tar.zst format (Lean uses zstd compression)
-    archive_name = "lean.tar.zst"
-    repository_ctx.download(
+    url = repository_ctx.attr.url if custom else release["url"]
+    digest = repository_ctx.attr.sha256 if custom else release["sha256"]
+    strip_prefix = repository_ctx.attr.strip_prefix if custom else release["strip_prefix"]
+    _validate_sha256(digest, "Lean archive sha256")
+    if not strip_prefix:
+        fail("Lean archive strip_prefix must not be empty")
+
+    repository_ctx.download_and_extract(
         url = url,
-        output = archive_name,
-        sha256 = repository_ctx.attr.sha256 if repository_ctx.attr.sha256 else release.get("sha256", ""),
+        sha256 = digest,
+        type = "tar.zst",
+        stripPrefix = strip_prefix,
+        canonical_id = "%s-%s-%s" % (version, platform, digest),
     )
-    
-    # Extract (requires zstd to be installed)
-    repository_ctx.execute(["zstd", "-d", archive_name])
-    repository_ctx.execute(["tar", "-xf", "lean.tar"])
-    
-    # Find the extracted directory
-    result = repository_ctx.execute(["ls"])
-    dirs = [d for d in result.stdout.strip().split("\n") if d.startswith("lean-")]
-    if not dirs:
-        fail("Could not find extracted Lean directory")
-    
-    lean_dir = dirs[0]
-    
-    # Move contents to repository root
-    repository_ctx.execute(["sh", "-c", "mv %s/* ." % lean_dir])
-    repository_ctx.execute(["rm", "-rf", lean_dir, archive_name, "lean.tar"])
+    actual_version = _validate_installation(repository_ctx, "", version)
     
     # Detect platform to determine shared library extension
-    if "darwin" in platform or "macos" in platform:
-        shared_lib_ext = "dylib"
-    else:
-        shared_lib_ext = "so"
+    shared_lib_ext = _shared_library_extension(repository_ctx)
 
     # Create BUILD file
     build_content = '''# Auto-generated BUILD file for Lean toolchain
@@ -145,15 +201,10 @@ filegroup(
 
 filegroup(
     name = "leanc_bin",
-    srcs = ["bin/leanc"],
+    srcs = ["{leanc_source}"],
 )
 
-filegroup(
-    name = "leanchecker_bin",
-    srcs = ["bin/leanchecker"],
-)
-
-filegroup(
+{leanchecker_target}filegroup(
     name = "lake_bin",
     srcs = ["bin/lake"],
 )
@@ -194,8 +245,7 @@ lean_toolchain(
     name = "lean4_toolchain_impl",
     lean = ":lean_bin",
     leanc = ":leanc_bin",
-    leanchecker = ":leanchecker_bin",
-    lake = ":lake_bin",
+{leanchecker_attr}    lake = ":lake_bin",
     runtime_headers = ":runtime_headers",
     lean_path = "lib/lean",
     lean_src_path = "lib/lean",
@@ -203,6 +253,7 @@ lean_toolchain(
     lean_lib = "lib/lean",
     libleanshared = "lib/lean/libleanshared.{shared_lib_ext}",
 {portable_runtime_attr}    version = "{version}",
+    toolchain_root = "{toolchain_root}",
 )
 
 # Linux x86_64 toolchain
@@ -268,8 +319,12 @@ toolchain(
 # Export paths for toolchain definition
 exports_files(glob(["bin/*", "lib/**", "include/**"], allow_empty = True))
 '''.format(
-        version = version,
+        version = actual_version,
         shared_lib_ext = shared_lib_ext,
+        toolchain_root = str(repository_ctx.path(".")),
+        leanc_source = _leanc_source(repository_ctx, ""),
+        leanchecker_target = _leanchecker_target(repository_ctx.path("bin/leanchecker").exists),
+        leanchecker_attr = _leanchecker_attr(repository_ctx.path("bin/leanchecker").exists),
         portable_runtime_attr = _portable_runtime_attr(repository_ctx, ""),
     )
     
@@ -296,74 +351,63 @@ lean_toolchain_repository = repository_rule(
         "sha256": attr.string(
             doc = "SHA256 checksum of the archive (optional).",
         ),
+        "strip_prefix": attr.string(
+            doc = "Top-level archive directory to strip; required with a custom URL.",
+        ),
     },
 )
 
 def _lean_local_toolchain_repository_impl(repository_ctx):
     """Implementation for using a locally installed Lean toolchain."""
 
-    # Find lean in PATH or use provided path
     lean_home = repository_ctx.attr.lean_home
-    version = "unknown"
-
-    if not lean_home:
-        # Try to find via elan - first get the version to determine the toolchain
-        result = repository_ctx.execute(["lean", "--version"])
-        if result.return_code != 0:
-            fail("Could not find lean. Please install Lean 4 or specify lean_home.")
-
-        # Parse version from output like "Lean (version 4.3.0, commit abc123, Release)"
-        version_line = result.stdout.strip()
-        if "version " in version_line:
-            version = version_line.split("version ")[1].split(",")[0].split(")")[0]
-
-        # Check for elan installation
-        result = repository_ctx.execute(["which", "elan"])
-        if result.return_code == 0:
-            # Using elan - find the active toolchain directory
-            elan_home = repository_ctx.os.environ.get("ELAN_HOME", "")
-            if not elan_home:
-                # Default elan home
-                result = repository_ctx.execute(["sh", "-c", "echo $HOME"])
-                home = result.stdout.strip()
-                elan_home = home + "/.elan"
-
-            # The toolchain directory uses a specific naming convention
-            # e.g., leanprover--lean4---v4.3.0
-            toolchain_name = "leanprover--lean4---v" + version
-            lean_home = elan_home + "/toolchains/" + toolchain_name
-
-            # Verify the directory exists
-            result = repository_ctx.execute(["test", "-d", lean_home])
-            if result.return_code != 0:
-                fail("Could not find elan toolchain at: " + lean_home +
-                     ". Please specify lean_home explicitly or ensure elan is properly configured.")
-        else:
-            # Not using elan - try to derive from lean binary path
-            result = repository_ctx.execute(["which", "lean"])
-            if result.return_code != 0:
-                fail("Could not find lean. Please install Lean 4 or specify lean_home.")
-
-            lean_bin = result.stdout.strip()
-            # Follow symlinks to find the real path
-            result = repository_ctx.execute(["realpath", lean_bin])
-            if result.return_code == 0:
-                lean_bin = result.stdout.strip()
-
-            # Derive lean_home from bin/lean path
-            lean_home = lean_bin.rsplit("/bin/lean", 1)[0]
+    explicit_lean_home = bool(lean_home)
+    if lean_home:
+        if not lean_home.startswith("/"):
+            fail("lean_home must be an absolute path, got: %s" % lean_home)
     else:
-        # Use provided lean_home, get version from it
-        result = repository_ctx.execute([lean_home + "/bin/lean", "--version"])
-        if result.return_code == 0:
-            version_line = result.stdout.strip()
-            if "version " in version_line:
-                version = version_line.split("version ")[1].split(",")[0].split(")")[0]
+        lean_bin = repository_ctx.which("lean")
+        if not lean_bin:
+            fail("Could not find lean on PATH; install Lean 4 or specify lean_home")
+        prefix = repository_ctx.execute([str(lean_bin), "--print-prefix"])
+        lines = [line.strip() for line in prefix.stdout.split("\n") if line.strip()]
+        if prefix.return_code == 0 and len(lines) == 1 and lines[0].startswith("/"):
+            lean_home = lines[0]
+        else:
+            # Older Lean releases may not support --print-prefix. Ask elan for
+            # the selected compiler, but only when elan actually exists; never
+            # infer a toolchain directory from a proxy version string.
+            elan = repository_ctx.which("elan")
+            if not elan:
+                fail("lean --print-prefix failed; specify lean_home explicitly")
+            selected = repository_ctx.execute([str(elan), "which", "lean"])
+            selected_lean = selected.stdout.strip()
+            if selected.return_code != 0 or not selected_lean.endswith("/bin/lean"):
+                fail("elan which lean failed to resolve a toolchain:\n%s" % selected.stderr)
+            lean_home = selected_lean.rsplit("/bin/lean", 1)[0]
 
-    # Verify lean_home has the expected structure
-    result = repository_ctx.execute(["test", "-f", lean_home + "/bin/lean"])
-    if result.return_code != 0:
-        fail("Invalid lean_home: " + lean_home + " (bin/lean not found)")
+    version = _validate_installation(repository_ctx, lean_home)
+    expected = repository_ctx.attr.expected_version
+    if expected and _normalize_version(version) != _normalize_version(expected):
+        # PATH may intentionally contain a system Lean while ELAN_TOOLCHAIN
+        # selects the requested compiler.  An explicit expected_version is
+        # permission to consult elan, but the resolved path and layout are
+        # still validated rather than reconstructed from naming conventions.
+        # An explicit lean_home is authoritative: silently replacing it would
+        # make the repository resolve differently from its declaration.
+        if not explicit_lean_home:
+            elan = repository_ctx.which("elan")
+            if elan:
+                selected = repository_ctx.execute([str(elan), "which", "lean"])
+                selected_lean = selected.stdout.strip()
+                if selected.return_code == 0 and selected_lean.endswith("/bin/lean"):
+                    candidate = selected_lean.rsplit("/bin/lean", 1)[0]
+                    candidate_version = _validate_installation(repository_ctx, candidate)
+                    if _normalize_version(candidate_version) == _normalize_version(expected):
+                        lean_home = candidate
+                        version = candidate_version
+        if _normalize_version(version) != _normalize_version(expected):
+            fail("Lean toolchain version mismatch: expected %s, got %s" % (expected, version))
 
     # Create symlinks to the local installation
     repository_ctx.symlink(lean_home + "/bin", "bin")
@@ -371,11 +415,7 @@ def _lean_local_toolchain_repository_impl(repository_ctx):
     repository_ctx.symlink(lean_home + "/include", "include")
     
     # Detect platform to determine shared library extension
-    os_name = repository_ctx.os.name.lower()
-    if "mac" in os_name or "darwin" in os_name:
-        shared_lib_ext = "dylib"
-    else:
-        shared_lib_ext = "so"
+    shared_lib_ext = _shared_library_extension(repository_ctx)
 
     # Create BUILD file
     build_content = '''# Auto-generated BUILD file for local Lean toolchain
@@ -393,15 +433,10 @@ filegroup(
 
 filegroup(
     name = "leanc_bin",
-    srcs = ["bin/leanc"],
+    srcs = ["{leanc_source}"],
 )
 
-filegroup(
-    name = "leanchecker_bin",
-    srcs = ["bin/leanchecker"],
-)
-
-filegroup(
+{leanchecker_target}filegroup(
     name = "lake_bin",
     srcs = ["bin/lake"],
 )
@@ -427,8 +462,7 @@ lean_toolchain(
     name = "lean4_toolchain_impl",
     lean = ":lean_bin",
     leanc = ":leanc_bin",
-    leanchecker = ":leanchecker_bin",
-    lake = ":lake_bin",
+{leanchecker_attr}    lake = ":lake_bin",
     runtime_headers = ":runtime_headers",
     lean_path = "lib/lean",
     lean_src_path = "lib/lean",
@@ -504,6 +538,9 @@ exports_files(glob(["bin/*", "lib/lean/libleanshared.*", "lib/lean/libleanportab
         version = version,
         shared_lib_ext = shared_lib_ext,
         toolchain_root = lean_home,
+        leanc_source = _leanc_source(repository_ctx, lean_home),
+        leanchecker_target = _leanchecker_target(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
+        leanchecker_attr = _leanchecker_attr(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
         portable_runtime_attr = _portable_runtime_attr(repository_ctx, lean_home),
     )
     
@@ -525,8 +562,12 @@ lean_local_toolchain_repository = repository_rule(
         "lean_home": attr.string(
             doc = "Path to Lean installation. If not provided, will try to find via elan/PATH.",
         ),
+        "expected_version": attr.string(
+            doc = "Optional Lean version required from the resolved installation.",
+        ),
     },
     local = True,
+    environ = ["PATH", "HOME", "ELAN_HOME", "ELAN_TOOLCHAIN"],
 )
 
 def _lean_nix_toolchain_repository_impl(repository_ctx):
@@ -574,13 +615,7 @@ def _lean_nix_toolchain_repository_impl(repository_ctx):
 
     lean_home = result.stdout.strip().split("\n")[-1]
 
-    # Get version
-    version = "unknown"
-    result = repository_ctx.execute([lean_home + "/bin/lean", "--version"])
-    if result.return_code == 0:
-        version_line = result.stdout.strip()
-        if "version " in version_line:
-            version = version_line.split("version ")[1].split(",")[0].split(")")[0]
+    version = _validate_installation(repository_ctx, lean_home)
 
     # Create symlinks to the Nix store output
     repository_ctx.symlink(lean_home + "/bin", "bin")
@@ -588,11 +623,7 @@ def _lean_nix_toolchain_repository_impl(repository_ctx):
     repository_ctx.symlink(lean_home + "/include", "include")
 
     # Detect shared library extension
-    os_name = repository_ctx.os.name.lower()
-    if "mac" in os_name or "darwin" in os_name:
-        shared_lib_ext = "dylib"
-    else:
-        shared_lib_ext = "so"
+    shared_lib_ext = _shared_library_extension(repository_ctx)
 
     # Generate BUILD file - same structure as local toolchain, with
     # toolchain_root set to the Nix store path for correct runtime rpath
@@ -611,15 +642,10 @@ filegroup(
 
 filegroup(
     name = "leanc_bin",
-    srcs = ["bin/leanc"],
+    srcs = ["{leanc_source}"],
 )
 
-filegroup(
-    name = "leanchecker_bin",
-    srcs = ["bin/leanchecker"],
-)
-
-filegroup(
+{leanchecker_target}filegroup(
     name = "lake_bin",
     srcs = ["bin/lake"],
 )
@@ -645,8 +671,7 @@ lean_toolchain(
     name = "lean4_toolchain_impl",
     lean = ":lean_bin",
     leanc = ":leanc_bin",
-    leanchecker = ":leanchecker_bin",
-    lake = ":lake_bin",
+{leanchecker_attr}    lake = ":lake_bin",
     runtime_headers = ":runtime_headers",
     lean_path = "lib/lean",
     lean_src_path = "lib/lean",
@@ -722,6 +747,9 @@ exports_files(glob(["bin/*", "lib/lean/libleanshared.*", "lib/lean/libleanportab
         version = version,
         shared_lib_ext = shared_lib_ext,
         toolchain_root = lean_home,
+        leanc_source = _leanc_source(repository_ctx, lean_home),
+        leanchecker_target = _leanchecker_target(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
+        leanchecker_attr = _leanchecker_attr(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
         portable_runtime_attr = _portable_runtime_attr(repository_ctx, lean_home),
     )
 

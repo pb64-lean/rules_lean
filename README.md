@@ -15,16 +15,23 @@ Add the module and register a Lean toolchain in `MODULE.bazel`:
 bazel_dep(name = "rules_lean", version = "0.1.0")
 
 lean = use_extension("@rules_lean//lean:extensions.bzl", "lean")
-lean.local_toolchain(name = "lean4")
+lean.local_toolchain(name = "lean4", expected_version = "4.31.0")
 use_repo(lean, "lean4_toolchain")
 
 register_toolchains("@lean4_toolchain//:all")
 ```
 
-`local_toolchain` uses `lean_home` when provided; otherwise it resolves the
-active Lean installation from `PATH`, including installations managed by elan.
-The extension also supports archive and Nix-provided toolchains through its
-`toolchain` and `nix_toolchain` tags. Their configuration is defined in
+`local_toolchain` requires an absolute `lean_home` when provided. Otherwise it
+resolves `lean` from `PATH`, asks that executable for its installation prefix,
+and validates the version and complete Lean/Lake/header/runtime layout. When an
+`expected_version` differs from the PATH installation, it may use the compiler
+selected by `elan which lean`; it never reconstructs an Elan path from a version
+string.
+
+The `toolchain` tag downloads supported official releases with checked-in
+SHA-256 digests and exact archive prefixes. A custom archive is accepted only
+when `url`, `sha256`, and `strip_prefix` are all provided. The extension also
+supports Nix-provided toolchains through `nix_toolchain`. Their configuration is defined in
 [`lean/extensions.bzl`](lean/extensions.bzl).
 
 A `nix_toolchain` keeps its realized output rooted through
@@ -80,12 +87,37 @@ load("@rules_lean//lean:defs.bzl", "lean_assurance_test")
 lean_assurance_test(
     name = "mylib_assurance",
     deps = [":mylib"],
+    policy_mode = "exact",
     principal_theorems = ["MyLib.main_theorem"],
+    principal_theorem_types = {
+        "MyLib.main_theorem": "∀ x : Nat, MyLib.normalize x = x",
+    },
+    allowed_axioms = ["propext", "Classical.choice", "Quot.sound"],
+    module_prefixes = ["MyLib"],
+    expected_unsafe_constants = [],
+    expected_partial_definitions = [],
+    expected_opaque_constants = [],
+    expected_implemented_by = {},
+    expected_extern_declarations = {},
+    expected_native_targets = [],
 )
 ```
 
-Checks, scoped to modules matching `module_prefixes` (default: the direct
-deps' modules):
+Exact mode is the recommended policy. Every field is explicit: theorem names
+are definitionally checked against their declared types, and `unsafe`,
+`partial`, non-proof `opaque`, `@[implemented_by]`, `@[extern]`, and reachable
+native Bazel targets must match exactly. Both additions and removals fail. An
+extern descriptor has the canonical form `backend:kind:value` (for example,
+`c:standard:my_symbol`); multiple entries are joined by `|`. Private names are
+normalized to stable user-facing, module-qualified names and ambiguous
+normalizations fail.
+
+Every audit also defines `<name>_manifest`, which writes
+`<name>.assurance.txt` and `<name>.assurance.json` after a passing audit.
+
+The default `legacy` mode remains temporarily available for existing users and
+reports a deprecation marker. Its checks, scoped to modules matching
+`module_prefixes` (default: the direct deps' modules), are:
 
 * Each principal theorem exists, is a theorem, and its axiom dependency
   closure (`Lean.collectAxioms`) stays within `allowed_axioms` (default:
@@ -141,6 +173,7 @@ lean.deps(
     manifest = "//:lake-manifest.json",
     lakefile = "//:lakefile.toml",
     lean_toolchain = "//:lean-toolchain",
+    libraries = {"batteries": "Batteries"},
 )
 use_repo(lean, "lean_deps")
 ```
@@ -157,14 +190,23 @@ lean_library(
 )
 ```
 
-Only git packages in the Lake manifest are supported. After changing the
-lakefile, run `lake update` and commit the refreshed manifest. The registered
-Lean toolchain must match the version used by the locked packages.
+Only git packages in the Lake manifest are supported. A TOML package with
+exactly one `lean_lib` is discovered automatically. Packages using
+`lakefile.lean`, or TOML packages with zero or multiple libraries, require an
+explicit `libraries` entry. The selected static archive is captured by name;
+missing or ambiguous outputs fail instead of silently selecting an arbitrary
+archive or generating an empty one. Manifest `subDir` paths are honored.
+
+After changing the lakefile, run `lake update` and commit the refreshed
+manifest. When `lean_toolchain` is supplied, its version is checked against the
+registered Bazel toolchain before the Lake action runs.
 
 ## Examples
 
 Each example is a standalone Bzlmod workspace:
 
+- [`examples/download_toolchain`](examples/download_toolchain) verifies the
+  SHA-pinned official archive toolchain end to end.
 - [`examples/basic_lean`](examples/basic_lean) builds a Lean library and runs
   Lean test programs.
 - [`examples/lake_deps`](examples/lake_deps) consumes a direct Lake package.
