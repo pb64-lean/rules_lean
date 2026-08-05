@@ -1,8 +1,10 @@
 """Compile-time assurance auditing for Lean libraries.
 
-The legacy policy remains available during migration.  Exact policy is a
-closed-world contract: theorem statements and every reported trust-boundary
-inventory must match the BUILD declaration in both directions.
+The legacy policy is deprecated: it must be requested explicitly and warns at
+load time.  Exact policy is a closed-world contract: theorem statements and
+every reported trust-boundary inventory must match the BUILD declaration in
+both directions, and the imported environment must be partitioned between
+audited, declared-unaudited, and toolchain modules.
 """
 
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
@@ -120,6 +122,7 @@ def _lean_assurance_main_impl(ctx):
         allowed_axioms = ctx.attr.allowed_axioms,
         allowed_extern_modules = ctx.attr.allowed_extern_modules,
         module_prefixes = prefixes,
+        unaudited_module_prefixes = ctx.attr.unaudited_module_prefixes,
         fail_on_unsafe = ctx.attr.fail_on_unsafe,
         expected_unsafe_constants = ctx.attr.expected_unsafe_constants,
         expected_partial_definitions = ctx.attr.expected_partial_definitions,
@@ -155,12 +158,13 @@ _lean_assurance_main = rule(
             mandatory = True,
             aspects = [_native_closure_aspect],
         ),
-        "policy_mode": attr.string(values = ["legacy", "exact"]),
+        "policy_mode": attr.string(values = ["legacy", "exact"], mandatory = True),
         "principal_theorems": attr.string_list(),
         "principal_theorem_types": attr.string_dict(),
         "allowed_axioms": attr.string_list(),
         "allowed_extern_modules": attr.string_list(),
         "module_prefixes": attr.string_list(),
+        "unaudited_module_prefixes": attr.string_list(),
         "fail_on_unsafe": attr.bool(),
         "expected_unsafe_constants": attr.string_list(),
         "expected_partial_definitions": attr.string_list(),
@@ -214,15 +218,21 @@ def _require_explicit(name, value):
     if value == None:
         fail("lean_assurance_test exact policy requires explicit `%s`" % name)
 
+def _prefixes_overlap(a, b):
+    # Module-name prefixes overlap when one is a (component-wise) prefix of
+    # the other: some module then matches both, making its scope ambiguous.
+    return a == b or a.startswith(b + ".") or b.startswith(a + ".")
+
 def lean_assurance_test(
         name,
         deps,
-        policy_mode = "legacy",
+        policy_mode = None,
         principal_theorems = None,
         principal_theorem_types = None,
         allowed_axioms = None,
         allowed_extern_modules = None,
         module_prefixes = None,
+        unaudited_module_prefixes = None,
         fail_on_unsafe = None,
         expected_unsafe_constants = None,
         expected_partial_definitions = None,
@@ -233,14 +243,26 @@ def lean_assurance_test(
         tags = [],
         visibility = None,
         **kwargs):
-    """Audits compiled Lean code under a legacy or exact policy.
+    """Audits compiled Lean code under an exact (or deprecated legacy) policy.
 
     Exact mode requires every policy field explicitly.  It rejects additions
-    and removals from all inventories and definitionally checks each principal
-    theorem against `principal_theorem_types`.
+    and removals from all inventories, definitionally checks each principal
+    theorem against `principal_theorem_types`, and requires every module in
+    the imported environment to be covered by `module_prefixes` (audited
+    here), `unaudited_module_prefixes` (declared as audited elsewhere), or
+    the built-in Lean toolchain allowlist.
     """
+    target = "//%s:%s" % (native.package_name(), name)
+    if policy_mode == None:
+        fail(("lean_assurance_test '%s': policy_mode must be set explicitly. " +
+              "'exact' is the supported mode; 'legacy' remains available only as a " +
+              "deprecated, explicitly written opt-out.") % target)
     if policy_mode not in ["legacy", "exact"]:
         fail("lean_assurance_test policy_mode must be 'legacy' or 'exact'")
+    if policy_mode == "legacy":
+        # buildifier: disable=print
+        print(("WARNING: lean_assurance_test '%s' uses policy_mode = \"legacy\", which is " +
+               "deprecated and scheduled for removal; migrate to policy_mode = \"exact\".") % target)
 
     exact_values = {
         "principal_theorem_types": principal_theorem_types,
@@ -264,10 +286,23 @@ def lean_assurance_test(
         theorem_keys = sorted(principal_theorem_types.keys())
         if sorted(principal_theorems) != theorem_keys:
             fail("principal_theorem_types keys must exactly match principal_theorems")
+        unaudited_module_prefixes = unaudited_module_prefixes if unaudited_module_prefixes != None else []
+        ambiguous = [
+            "%s / %s" % (audited, unaudited)
+            for audited in module_prefixes
+            for unaudited in unaudited_module_prefixes
+            if _prefixes_overlap(audited, unaudited)
+        ]
+        if ambiguous:
+            fail(("lean_assurance_test '%s': module_prefixes and unaudited_module_prefixes " +
+                  "overlap (ambiguous scope): %s") % (target, "; ".join(ambiguous)))
     else:
         supplied = [field for field, value in exact_values.items() if value != None]
+        if unaudited_module_prefixes != None:
+            supplied.append("unaudited_module_prefixes")
         if supplied:
             fail("legacy policy does not accept exact-policy attributes: %s" % ", ".join(sorted(supplied)))
+        unaudited_module_prefixes = []
         principal_theorems = principal_theorems if principal_theorems != None else []
         allowed_axioms = allowed_axioms if allowed_axioms != None else DEFAULT_ALLOWED_AXIOMS
         allowed_extern_modules = allowed_extern_modules if allowed_extern_modules != None else []
@@ -285,6 +320,7 @@ def lean_assurance_test(
         "principal_theorems": principal_theorems,
         "allowed_axioms": allowed_axioms,
         "module_prefixes": module_prefixes,
+        "unaudited_module_prefixes": unaudited_module_prefixes,
         "expected_unsafe_constants": expected_unsafe_constants,
         "expected_partial_definitions": expected_partial_definitions,
         "expected_opaque_constants": expected_opaque_constants,
@@ -304,6 +340,7 @@ def lean_assurance_test(
         allowed_axioms = allowed_axioms,
         allowed_extern_modules = allowed_extern_modules if allowed_extern_modules != None else [],
         module_prefixes = module_prefixes,
+        unaudited_module_prefixes = unaudited_module_prefixes,
         fail_on_unsafe = fail_on_unsafe if fail_on_unsafe != None else False,
         expected_unsafe_constants = expected_unsafe_constants,
         expected_partial_definitions = expected_partial_definitions,

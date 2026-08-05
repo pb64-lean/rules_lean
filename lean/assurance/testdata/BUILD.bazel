@@ -37,6 +37,75 @@ lean_assurance_test(
 )
 
 lean_library(
+    name = "extra",
+    srcs = ["Extra.lean"],
+    strip_module_prefix = "lean/assurance/testdata",
+)
+
+# Green partition check: `Extra` sits outside module_prefixes but is declared
+# in unaudited_module_prefixes, so exact mode's environment-coverage check
+# accepts the partition and the audit passes.
+lean_assurance_test(
+    name = "partition_declared_assurance_test",
+    size = "small",
+    policy_mode = "exact",
+    principal_theorems = ["double_add"],
+    principal_theorem_types = {
+        "double_add": "∀ (m n : Nat), double (m + n) = double m + double n",
+    },
+    allowed_axioms = [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+    ],
+    module_prefixes = ["Demo"],
+    unaudited_module_prefixes = ["Extra"],
+    expected_unsafe_constants = [],
+    expected_partial_definitions = ["churn"],
+    expected_opaque_constants = [],
+    expected_implemented_by = {},
+    expected_extern_declarations = {},
+    expected_native_targets = [],
+    deps = [
+        ":demo",
+        ":extra",
+    ],
+)
+
+# Negative check: identical to partition_declared_assurance_test except that
+# `Extra` is NOT declared, so this target is expected to FAIL AT BUILD with an
+# environment-coverage violation naming the module. Tagged manual so
+# `bazel test //...` stays green; run it explicitly to see the violation:
+#
+#   bazel test //lean/assurance/testdata:partition_undeclared_assurance_test
+lean_assurance_test(
+    name = "partition_undeclared_assurance_test",
+    size = "small",
+    policy_mode = "exact",
+    principal_theorems = ["double_add"],
+    principal_theorem_types = {
+        "double_add": "∀ (m n : Nat), double (m + n) = double m + double n",
+    },
+    allowed_axioms = [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+    ],
+    module_prefixes = ["Demo"],
+    expected_unsafe_constants = [],
+    expected_partial_definitions = ["churn"],
+    expected_opaque_constants = [],
+    expected_implemented_by = {},
+    expected_extern_declarations = {},
+    expected_native_targets = [],
+    tags = ["manual"],
+    deps = [
+        ":demo",
+        ":extra",
+    ],
+)
+
+lean_library(
     name = "holey",
     srcs = ["Holey.lean"],
     strip_module_prefix = "lean/assurance/testdata",

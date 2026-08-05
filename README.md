@@ -30,7 +30,11 @@ string.
 
 The `toolchain` tag downloads supported official releases with checked-in
 SHA-256 digests and exact archive prefixes. A custom archive is accepted only
-when `url`, `sha256`, and `strip_prefix` are all provided. The extension also
+when `url`, `sha256`, and `strip_prefix` are all provided. Caveat: of the
+digests pinned in [`lean/repositories.bzl`](lean/repositories.bzl)
+(`_LEAN4_RELEASES`), CI exercises only v4.14.0 on linux-x86_64; the remaining
+version/platform entries fail closed on any digest mismatch, but a green CI
+run does not validate them end to end. The extension also
 supports Nix-provided toolchains through `nix_toolchain`. Their configuration is defined in
 [`lean/extensions.bzl`](lean/extensions.bzl).
 
@@ -103,8 +107,9 @@ lean_assurance_test(
 )
 ```
 
-Exact mode is the recommended policy. Every field is explicit: theorem names
-are definitionally checked against their declared types, and `unsafe`,
+`policy_mode` must always be written explicitly; omitting it fails at load
+time. Exact mode is the supported policy. Every field is explicit: theorem
+names are definitionally checked against their declared types, and `unsafe`,
 `partial`, non-proof `opaque`, `@[implemented_by]`, `@[extern]`, and reachable
 native Bazel targets must match exactly. Both additions and removals fail. An
 extern descriptor has the canonical form `backend:kind:value` (for example,
@@ -112,12 +117,29 @@ extern descriptor has the canonical form `backend:kind:value` (for example,
 normalized to stable user-facing, module-qualified names and ambiguous
 normalizations fail.
 
+Exact mode is a closed world at module granularity: every module in the
+transitive import closure of the audited environment must be covered by
+`module_prefixes` (audited by this target), `unaudited_module_prefixes`
+(deliberately out of scope here because a sibling assurance target or an
+upstream repository's own assurance audits it), or the built-in toolchain
+allowlist (`Init`, `Std`, `Lean`, `Lake` — roots shipped inside the pinned
+Lean toolchain archive — plus `RulesLean.Assurance`, the audit framework
+itself). A module outside that partition fails the build with the offending
+module names; the fix is to extend `module_prefixes`, or to declare the
+modules in `unaudited_module_prefixes` when they are audited elsewhere. The
+two prefix lists must not overlap (that would make a module's scope
+ambiguous), and only modules matching `module_prefixes` contribute to the
+inventories above.
+
 Every audit also defines `<name>_manifest`, which writes
 `<name>.assurance.txt` and `<name>.assurance.json` after a passing audit.
 
-The default `legacy` mode remains temporarily available for existing users and
-reports a deprecation marker. Its checks, scoped to modules matching
-`module_prefixes` (default: the direct deps' modules), are:
+The `legacy` mode is deprecated and remains temporarily available for
+existing users only as an explicitly written opt-out: it is never the
+default, and every target that declares `policy_mode = "legacy"` prints a
+load-time deprecation warning in the build log, even on green runs. Its
+checks, scoped to modules matching `module_prefixes` (default: the direct
+deps' modules), are:
 
 * Each principal theorem exists, is a theorem, and its axiom dependency
   closure (`Lean.collectAxioms`) stays within `allowed_axioms` (default:
@@ -127,7 +149,8 @@ reports a deprecation marker. Its checks, scoped to modules matching
 * `@[extern]` constants fail unless their module is covered by
   `allowed_extern_modules`; `unsafe` constants fail only with
   `fail_on_unsafe = True`; `opaque` constants and `partial` definitions are
-  reported.
+  reported. As in exact mode, the reported `opaque` inventory covers only
+  non-proof opaques: `Prop`-typed opaque constants are omitted.
 
 See `//lean/assurance/testdata` for a green demo and an expected-to-fail
 example.

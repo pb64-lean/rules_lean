@@ -20,6 +20,7 @@ structure Config where
   allowedAxioms : Array Name := #[]
   allowedExternModules : Array Name := #[]
   modulePrefixes : Array Name := #[]
+  unauditedModulePrefixes : Array Name := #[]
   failOnUnsafe : Bool := false
   expectedUnsafeConstants : Array Name := #[]
   expectedPartialDefinitions : Array Name := #[]
@@ -76,6 +77,7 @@ def Config.parse (s : String) : Except String Config := do
     allowedAxioms := ← namesField j "allowed_axioms"
     allowedExternModules := ← namesField j "allowed_extern_modules"
     modulePrefixes := ← namesField j "module_prefixes"
+    unauditedModulePrefixes := ← namesField j "unaudited_module_prefixes"
     failOnUnsafe := boolField j "fail_on_unsafe" false
     expectedUnsafeConstants := ← namesField j "expected_unsafe_constants"
     expectedPartialDefinitions := ← namesField j "expected_partial_definitions"
@@ -124,6 +126,21 @@ private def kindName : ConstantInfo → String
 
 private def matchesAny (prefixes : Array Name) (n : Name) : Bool :=
   prefixes.any fun p => p.isPrefixOf n
+
+/-- Top-level module-name roots shipped inside the pinned Lean toolchain
+archive.  Exact mode's environment partition accepts these implicitly: their
+trust is carried by toolchain pinning, not by per-target declarations.  The
+list is kept deliberately tight: `Init`, `Std`, and `Lean` are what `import
+Lean` (and therefore this audit framework) transitively pulls in today, and
+`Lake` ships in the same archive under the same trust.  The remaining roots
+distributed alongside them (`Leanc`, `LeanChecker`, `LeanIR`, `LakeMain`) are
+driver internals never imported by library code, so they stay outside the
+allowlist and would fail the partition check if they ever appeared. -/
+private def toolchainModulePrefixes : Array Name := #[`Init, `Std, `Lean, `Lake]
+
+/-- The audit framework itself.  Every generated audit main imports this
+module, so the environment partition accepts it implicitly. -/
+private def frameworkModulePrefix : Name := `RulesLean.Assurance
 
 private def isUnsafeRecCompanion : Name → Bool
   | .str _ "_unsafe_rec" => true
@@ -185,6 +202,10 @@ private def externDescriptor (data : ExternAttrData) : String :=
 
 private def fmtNames (names : Array Name) : String :=
   if names.isEmpty then "none" else String.intercalate ", " (names.toList.map toString)
+
+private def fmtNamesCapped (names : Array Name) (cap : Nat := 20) : String :=
+  if names.size ≤ cap then fmtNames names
+  else s!"{fmtNames (names.extract 0 cap)}, … and {names.size - cap} more"
 
 private def fmtStrings (values : Array String) : String :=
   if values.isEmpty then "none" else String.intercalate ", " values.toList
@@ -251,7 +272,7 @@ def renderReport (cfg : Config) (principals : Array PrincipalFinding)
     , s!"status: {status}"
     , s!"policy mode: {cfg.policyMode}{if cfg.policyMode == "legacy" then " (deprecated; migrate to exact)" else ""}"
     ] ++ principalLines ++
-    [ s!"scope: {scan.modules.size} module(s), {scan.constCount} constant(s) scanned (prefixes: {fmtNames cfg.modulePrefixes})"
+    [ s!"scope: {scan.modules.size} module(s), {scan.constCount} constant(s) scanned (prefixes: {fmtNames cfg.modulePrefixes}; unaudited prefixes: {fmtNames cfg.unauditedModulePrefixes})"
     , s!"sorry-dependent constants: {fmtNames scan.sorried}"
     , s!"unsafe constants: {fmtNames scan.unsafeConsts}"
     , externLine
@@ -274,6 +295,8 @@ def renderReport (cfg : Config) (principals : Array PrincipalFinding)
     , ("scope", Json.mkObj
         [ ("modules", jsonNames scan.modules)
         , ("constants_scanned", Json.num scan.constCount)
+        , ("module_prefixes", jsonNames cfg.modulePrefixes)
+        , ("unaudited_module_prefixes", jsonNames cfg.unauditedModulePrefixes)
         ])
     , ("declared_axioms", Json.arr <| scan.declaredAxioms.map fun (ax, allowed) =>
         Json.mkObj [("name", Json.str (toString ax)), ("allowed", Json.bool allowed)])
@@ -409,6 +432,22 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
     violations := violations.push s!"{constant}: depends on disallowed axiom(s) [{fmtNames axioms}]"
 
   if cfg.policyMode == "exact" then
+    -- Environment partition: every module in the transitive import closure
+    -- must be audited here (module_prefixes), declared as audited elsewhere
+    -- (unaudited_module_prefixes), or part of the pinned toolchain / the
+    -- audit framework itself.  Anything else escapes every inventory above,
+    -- so it is a policy violation.
+    let uncovered := moduleNames.filter fun moduleName =>
+      !matchesAny cfg.modulePrefixes moduleName &&
+      !matchesAny cfg.unauditedModulePrefixes moduleName &&
+      !matchesAny toolchainModulePrefixes moduleName &&
+      !frameworkModulePrefix.isPrefixOf moduleName
+    unless uncovered.isEmpty do
+      violations := violations.push <|
+        s!"environment coverage: {uncovered.size} imported module(s) match neither " ++
+        s!"module_prefixes nor unaudited_module_prefixes nor the toolchain allowlist: " ++
+        s!"[{fmtNamesCapped uncovered}]; extend module_prefixes to audit them here, or " ++
+        s!"declare them in unaudited_module_prefixes if they are audited elsewhere"
     violations := violations ++ nameInventoryViolations "unsafe constants" cfg.expectedUnsafeConstants scan.unsafeConsts
     violations := violations ++ nameInventoryViolations "partial definitions" cfg.expectedPartialDefinitions scan.partials
     violations := violations ++ nameInventoryViolations "opaque constants" cfg.expectedOpaqueConstants scan.opaques
