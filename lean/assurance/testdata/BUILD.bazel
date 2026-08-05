@@ -73,11 +73,9 @@ lean_assurance_test(
 )
 
 # Negative check: identical to partition_declared_assurance_test except that
-# `Extra` is NOT declared, so this target is expected to FAIL AT BUILD with an
-# environment-coverage violation naming the module. Tagged manual so
-# `bazel test //...` stays green; run it explicitly to see the violation:
-#
-#   bazel test //lean/assurance/testdata:partition_undeclared_assurance_test
+# `Extra` is NOT declared.  The test-only negative-fixture mode requires the
+# audit to fail with an environment-coverage violation naming that module, so
+# ordinary `bazel test //...` regression-gates the failure path.
 lean_assurance_test(
     name = "partition_undeclared_assurance_test",
     size = "small",
@@ -98,7 +96,8 @@ lean_assurance_test(
     expected_implemented_by = {},
     expected_extern_declarations = {},
     expected_native_targets = [],
-    tags = ["manual"],
+    tags = ["assurance-negative-fixture"],
+    testonly_expected_failure = "[Extra]",
     deps = [
         ":demo",
         ":extra",
@@ -112,11 +111,9 @@ lean_library(
 )
 
 # Negative check: this target is expected to FAIL AT BUILD because Holey
-# contains a `sorry`, a disallowed axiom, and a use of that axiom. Tagged
-# manual so `bazel test //...` stays green; run it explicitly to see the
-# policy violations:
-#
-#   bazel test //lean/assurance/testdata:holey_assurance_test
+# contains a `sorry`, a disallowed axiom, and a use of that axiom.  This is an
+# automated negative fixture: it passes only while the audit still reports the
+# expected proof-hole violation.
 lean_assurance_test(
     name = "holey_assurance_test",
     size = "small",
@@ -135,6 +132,7 @@ lean_assurance_test(
     expected_implemented_by = {},
     expected_extern_declarations = {},
     expected_native_targets = [],
-    tags = ["manual"],
+    tags = ["assurance-negative-fixture"],
+    testonly_expected_failure = "dependency closure contains sorryAx",
     deps = [":holey"],
 )

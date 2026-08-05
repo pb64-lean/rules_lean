@@ -486,18 +486,39 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
   return (renderReport { cfg with allowedAxioms := allowed } principals scan violations, violations)
 
 syntax (name := runAssurance) "run_assurance%" str : term
+syntax (name := runAssuranceFailure) "run_assurance_failure%" str str : term
+
+private def parseAuditConfig (stx : Syntax) : Term.TermElabM Config := do
+  let some cfgStr := stx.isStrLit?
+    | throwErrorAt stx "expected a string literal assurance configuration"
+  match Config.parse cfgStr with
+  | .error error => throwErrorAt stx "invalid JSON assurance configuration: {error}"
+  | .ok cfg => pure cfg
 
 @[term_elab runAssurance] def elabRunAssurance : Term.TermElab := fun stx _ => do
-  let some cfgStr := stx[1].isStrLit?
-    | throwErrorAt stx "run_assurance%: expected a string literal configuration"
-  match Config.parse cfgStr with
-  | .error error => throwErrorAt stx "run_assurance%: invalid JSON configuration: {error}"
-  | .ok cfg =>
-      let (report, violations) ← runAudit cfg
-      if violations.isEmpty then
-        return mkStrLit report
-      else
-        let bullets := String.intercalate "\n" (violations.toList.map ("  - " ++ ·))
-        throwErrorAt stx "lean_assurance_test policy violations:\n{bullets}\n\n{report}"
+  let cfg ← parseAuditConfig stx[1]
+  let (report, violations) ← runAudit cfg
+  if violations.isEmpty then
+    return mkStrLit report
+  else
+    let bullets := String.intercalate "\n" (violations.toList.map ("  - " ++ ·))
+    throwErrorAt stx "lean_assurance_test policy violations:\n{bullets}\n\n{report}"
+
+/-- Test-fixture elaborator: succeeds only when the audit fails and at least
+one violation contains the required substring.  This keeps negative assurance
+cases in ordinary `bazel test //...` without providing a production waiver:
+the Starlark macro accepts it only on explicitly tagged exact-policy fixtures. -/
+@[term_elab runAssuranceFailure] def elabRunAssuranceFailure : Term.TermElab := fun stx _ => do
+  let cfg ← parseAuditConfig stx[1]
+  let some expected := stx[2].isStrLit?
+    | throwErrorAt stx[2] "expected a string literal violation substring"
+  let (report, violations) ← runAudit cfg
+  if violations.isEmpty then
+    throwErrorAt stx "negative assurance fixture unexpectedly passed"
+  unless violations.any (·.contains expected) do
+    let bullets := String.intercalate "\n" (violations.toList.map ("  - " ++ ·))
+    throwErrorAt stx
+      "negative assurance fixture did not contain expected violation '{expected}':\n{bullets}"
+  return mkStrLit report
 
 end RulesLean.Assurance

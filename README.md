@@ -120,16 +120,17 @@ about (an inventory entry or a violation). Collisions among unreported
 compiler-generated helpers — e.g. the hygienic `match_on_same_ctor` pair that
 `deriving BEq, DecidableEq` emit — are tolerated.
 
-Exact mode is a closed world at module granularity: every module in the
+Exact mode partitions the imported world at module granularity: every module in the
 transitive import closure of the audited environment must be covered by
 `module_prefixes` (audited by this target), `unaudited_module_prefixes`
-(deliberately out of scope here because a sibling assurance target or an
-upstream repository's own assurance audits it), or the built-in toolchain
+(explicitly declared out of scope), or the built-in toolchain
 allowlist (`Init`, `Std`, `Lean`, `Lake` — roots shipped inside the pinned
 Lean toolchain archive — plus `RulesLean.Assurance`, the audit framework
 itself). A module outside that partition fails the build with the offending
 module names; the fix is to extend `module_prefixes`, or to declare the
-modules in `unaudited_module_prefixes` when they are audited elsewhere. The
+modules in `unaudited_module_prefixes` when another audit or an explicit trust
+decision owns them. The rule records but cannot verify that another assurance
+target covers an unaudited prefix. The
 two prefix lists must not overlap (that would make a module's scope
 ambiguous), and only modules matching `module_prefixes` contribute to the
 inventories above.
@@ -155,8 +156,8 @@ deps' modules), are:
   reported. As in exact mode, the reported `opaque` inventory covers only
   non-proof opaques: `Prop`-typed opaque constants are omitted.
 
-See `//lean/assurance/testdata` for a green demo and an expected-to-fail
-example.
+See `//lean/assurance/testdata` for a green demo and automated negative
+fixtures that pass only while their expected policy violations are detected.
 
 ### Portable static runtime
 

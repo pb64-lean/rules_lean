@@ -1,7 +1,7 @@
 """Compile-time assurance auditing for Lean libraries.
 
 The legacy policy is deprecated: it must be requested explicitly and warns at
-load time.  Exact policy is a closed-world contract: theorem statements and
+load time.  Exact policy is an explicit imported-environment partition: theorem statements and
 every reported trust-boundary inventory must match the BUILD declaration in
 both directions, and the imported environment must be partitioned between
 audited, declared-unaudited, and toolchain modules.
@@ -135,12 +135,16 @@ def _lean_assurance_main_impl(ctx):
         native_link_artifacts = native_links,
     ))
     escaped = config.replace("\\", "\\\\").replace('"', '\\"')
+    expected_failure = ctx.attr.testonly_expected_failure
+    expected_failure_escaped = expected_failure.replace("\\", "\\\\").replace('"', '\\"')
+    audit_term = ('run_assurance% "' + escaped + '"' if not expected_failure else
+                  'run_assurance_failure% "' + escaped + '" "' + expected_failure_escaped + '"')
     content = "\n".join(
         ["import " + module for module in modules] + [
             "import RulesLean.Assurance",
             "",
             "/-- Assurance report computed at compile time by `run_assurance%`. -/",
-            'def assuranceReport : String := run_assurance% "' + escaped + '"',
+            'def assuranceReport : String := ' + audit_term,
             "",
             "def main : IO Unit := IO.println assuranceReport",
             "",
@@ -173,6 +177,7 @@ _lean_assurance_main = rule(
         "expected_extern_declarations": attr.string_dict(),
         "expected_native_targets": attr.string_list(),
         "target_label": attr.string(),
+        "testonly_expected_failure": attr.string(),
     },
 )
 
@@ -240,6 +245,7 @@ def lean_assurance_test(
         expected_implemented_by = None,
         expected_extern_declarations = None,
         expected_native_targets = None,
+        testonly_expected_failure = None,
         tags = [],
         visibility = None,
         **kwargs):
@@ -249,7 +255,7 @@ def lean_assurance_test(
     and removals from all inventories, definitionally checks each principal
     theorem against `principal_theorem_types`, and requires every module in
     the imported environment to be covered by `module_prefixes` (audited
-    here), `unaudited_module_prefixes` (declared as audited elsewhere), or
+    here), `unaudited_module_prefixes` (explicitly outside this target), or
     the built-in Lean toolchain allowlist.
     """
     target = "//%s:%s" % (native.package_name(), name)
@@ -263,6 +269,10 @@ def lean_assurance_test(
         # buildifier: disable=print
         print(("WARNING: lean_assurance_test '%s' uses policy_mode = \"legacy\", which is " +
                "deprecated and scheduled for removal; migrate to policy_mode = \"exact\".") % target)
+    if testonly_expected_failure != None:
+        if policy_mode != "exact" or "assurance-negative-fixture" not in tags:
+            fail(("lean_assurance_test '%s': testonly_expected_failure is reserved for exact-policy " +
+                  "negative fixtures tagged 'assurance-negative-fixture'") % target)
 
     exact_values = {
         "principal_theorem_types": principal_theorem_types,
@@ -349,6 +359,7 @@ def lean_assurance_test(
         expected_extern_declarations = expected_extern_declarations,
         expected_native_targets = expected_native_targets,
         target_label = "//%s:%s" % (native.package_name(), name),
+        testonly_expected_failure = testonly_expected_failure if testonly_expected_failure != None else "",
         tags = tags,
         visibility = ["//visibility:private"],
     )
