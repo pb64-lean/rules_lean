@@ -49,6 +49,10 @@ jobs:
           export PATH="$elan_root/bin:$PATH"
           export ELAN_HOME="$elan_home"
           export ELAN_TOOLCHAIN="$LEAN_TOOLCHAIN"
+          # Self-hosted runners preserve RUNNER_TEMP. A retried/reused run id
+          # can therefore leave this supposedly isolated toolchain installed,
+          # and `elan toolchain install` treats that harmless state as an error.
+          rm -rf "$ELAN_HOME"
           elan toolchain install "$ELAN_TOOLCHAIN"
           lean_path=$(elan which lean)
           case "$lean_path" in
