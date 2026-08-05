@@ -373,7 +373,7 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
   let moduleData := env.header.moduleData
   let mut scan : ScanFindings := {}
   let mut cache : Std.HashMap Name (Array Name) := {}
-  let mut normalized : Std.HashMap Name Name := {}
+  let mut normalized : Std.HashMap Name (Array Name) := {}
   for i in [0:moduleNames.size] do
     let moduleName := moduleNames[i]!
     unless matchesAny cfg.modulePrefixes moduleName do
@@ -383,12 +383,9 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
       let some ci := env.find? constantName | continue
       let shown := visibleName cfg env constantName
       if cfg.policyMode == "exact" then
-        if let some prior := normalized.get? shown then
-          if prior != constantName then
-            violations := violations.push
-              s!"name normalization collision: {prior} and {constantName} both render as {shown}"
-        else
-          normalized := normalized.insert shown constantName
+        let originals := normalized.getD shown #[]
+        unless originals.contains constantName do
+          normalized := normalized.insert shown (originals.push constantName)
       scan := { scan with constCount := scan.constCount + 1 }
 
       let (taint, nextCache) := (taintOf env isDisallowed constantName).run cache
@@ -448,6 +445,29 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
         s!"module_prefixes nor unaudited_module_prefixes nor the toolchain allowlist: " ++
         s!"[{fmtNamesCapped uncovered}]; extend module_prefixes to audit them here, or " ++
         s!"declare them in unaudited_module_prefixes if they are audited elsewhere"
+    -- Name normalization must be unambiguous wherever the policy speaks: if
+    -- two scanned constants render to the same user-facing name, the exact
+    -- contract could no longer say which constant an inventory entry refers
+    -- to.  Compiler-generated hygienic helpers also erase to one rendering
+    -- (`deriving BEq, DecidableEq` each emit a `match_on_same_ctor` helper),
+    -- but nothing in the report ever states anything about them, so a
+    -- collision is a violation only when the collided rendering actually
+    -- appears in an inventory or violation above.
+    let mut reported : Std.HashSet Name := {}
+    for constant in scan.sorried do reported := reported.insert constant
+    for (constant, _) in scan.axiomUses do reported := reported.insert constant
+    for (ax, _) in scan.declaredAxioms do reported := reported.insert ax
+    for constant in scan.unsafeConsts do reported := reported.insert constant
+    for constant in scan.opaques do reported := reported.insert constant
+    for constant in scan.partials do reported := reported.insert constant
+    for finding in scan.externs do reported := reported.insert finding.name
+    for (source, impl) in scan.implementedBy do
+      reported := (reported.insert source).insert impl
+    let collided := normalized.toArray.filter fun (shown, originals) =>
+      originals.size > 1 && reported.contains shown
+    for (shown, originals) in collided.qsort (fun a b => a.1.toString < b.1.toString) do
+      violations := violations.push
+        s!"name normalization collision: [{fmtNames originals}] all render as {shown}"
     violations := violations ++ nameInventoryViolations "unsafe constants" cfg.expectedUnsafeConstants scan.unsafeConsts
     violations := violations ++ nameInventoryViolations "partial definitions" cfg.expectedPartialDefinitions scan.partials
     violations := violations ++ nameInventoryViolations "opaque constants" cfg.expectedOpaqueConstants scan.opaques

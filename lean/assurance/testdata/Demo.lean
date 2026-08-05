@@ -12,3 +12,22 @@ theorem double_add (m n : Nat) : double (m + n) = double m + double n := by
 /-- Repeated halving; exercises partial-definition reporting. -/
 partial def churn (n : Nat) : Nat :=
   if n < 2 then n else churn (n / 2)
+
+/-- Exercises exact-mode name normalization on compiler-generated helpers:
+on an inductive this large, `deriving BEq, DecidableEq` each generate their
+own hygienic `Outcome.match_on_same_ctor` helper, and the two hygienic names
+erase to the same user-facing rendering. The collision is harmless — no
+inventory or violation ever states anything about that rendering — so the
+audit must stay green. -/
+inductive Outcome where
+  | c1 (value : Nat)
+  | c2 (value : Nat)
+  | c3 (value : Nat)
+  | c4 (value : Nat)
+  | c5 (value : Nat)
+  | c6 (value : Nat)
+  | c7 (value : Nat)
+  | c8 (value : Nat)
+  | c9 (value : Nat)
+  | c10 (value : Nat)
+  deriving BEq, DecidableEq

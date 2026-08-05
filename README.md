@@ -114,8 +114,11 @@ names are definitionally checked against their declared types, and `unsafe`,
 native Bazel targets must match exactly. Both additions and removals fail. An
 extern descriptor has the canonical form `backend:kind:value` (for example,
 `c:standard:my_symbol`); multiple entries are joined by `|`. Private names are
-normalized to stable user-facing, module-qualified names and ambiguous
-normalizations fail.
+normalized to stable user-facing, module-qualified names; a normalization
+collision fails when the collided name is one the report states something
+about (an inventory entry or a violation). Collisions among unreported
+compiler-generated helpers — e.g. the hygienic `match_on_same_ctor` pair that
+`deriving BEq, DecidableEq` emit — are tolerated.
 
 Exact mode is a closed world at module granularity: every module in the
 transitive import closure of the audited environment must be covered by
