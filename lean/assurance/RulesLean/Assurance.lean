@@ -2,10 +2,10 @@ import Lean
 
 /-! # RulesLean.Assurance
 
-The `run_assurance%` elaborator audits the compiled environment.  Legacy mode
-keeps the original allow-list behavior during migration.  Exact mode treats
-the BUILD policy as a closed-world contract: theorem types and all trust-
-surface inventories must agree in both directions.
+The `run_assurance%` elaborator audits the compiled environment. Exact mode
+requires an explicit partition of imported modules and bidirectional agreement
+between the BUILD policy, theorem types, and trust-surface inventories. Legacy
+mode is a deprecated, explicitly selected allow-list policy.
 -/
 
 namespace RulesLean.Assurance
@@ -130,12 +130,11 @@ private def matchesAny (prefixes : Array Name) (n : Name) : Bool :=
 /-- Top-level module-name roots shipped inside the pinned Lean toolchain
 archive.  Exact mode's environment partition accepts these implicitly: their
 trust is carried by toolchain pinning, not by per-target declarations.  The
-list is kept deliberately tight: `Init`, `Std`, and `Lean` are what `import
-Lean` (and therefore this audit framework) transitively pulls in today, and
-`Lake` ships in the same archive under the same trust.  The remaining roots
-distributed alongside them (`Leanc`, `LeanChecker`, `LeanIR`, `LakeMain`) are
-driver internals never imported by library code, so they stay outside the
-allowlist and would fail the partition check if they ever appeared. -/
+list is deliberately tight: `import Lean` (and therefore this audit framework)
+transitively pulls in `Init`, `Std`, and `Lean`; `Lake` ships in the same archive
+under the same trust. The other roots distributed alongside them (`Leanc`,
+`LeanChecker`, `LeanIR`, `LakeMain`) are excluded driver internals. Importing
+one fails the partition check. -/
 private def toolchainModulePrefixes : Array Name := #[`Init, `Std, `Lean, `Lake]
 
 /-- The audit framework itself.  Every generated audit main imports this
@@ -270,7 +269,7 @@ def renderReport (cfg : Config) (principals : Array PrincipalFinding)
   let summary := String.intercalate "\n" <|
     [ s!"lean_assurance_test report for {cfg.target}"
     , s!"status: {status}"
-    , s!"policy mode: {cfg.policyMode}{if cfg.policyMode == "legacy" then " (deprecated; migrate to exact)" else ""}"
+    , s!"policy mode: {cfg.policyMode}{if cfg.policyMode == "legacy" then " (deprecated; exact is supported)" else ""}"
     ] ++ principalLines ++
     [ s!"scope: {scan.modules.size} module(s), {scan.constCount} constant(s) scanned (prefixes: {fmtNames cfg.modulePrefixes}; unaudited prefixes: {fmtNames cfg.unauditedModulePrefixes})"
     , s!"sorry-dependent constants: {fmtNames scan.sorried}"

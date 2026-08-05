@@ -1,10 +1,10 @@
 """Compile-time assurance auditing for Lean libraries.
 
 The legacy policy is deprecated: it must be requested explicitly and warns at
-load time.  Exact policy is an explicit imported-environment partition: theorem statements and
-every reported trust-boundary inventory must match the BUILD declaration in
-both directions, and the imported environment must be partitioned between
-audited, declared-unaudited, and toolchain modules.
+load time. Exact policy is an explicit imported-environment partition: theorem
+statements and every reported trust-boundary inventory must match the BUILD
+declaration in both directions, and the imported environment must be
+partitioned between audited, declared-unaudited, and toolchain modules.
 """
 
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
@@ -261,14 +261,14 @@ def lean_assurance_test(
     target = "//%s:%s" % (native.package_name(), name)
     if policy_mode == None:
         fail(("lean_assurance_test '%s': policy_mode must be set explicitly. " +
-              "'exact' is the supported mode; 'legacy' remains available only as a " +
-              "deprecated, explicitly written opt-out.") % target)
+              "'exact' is the supported mode; 'legacy' is a deprecated, " +
+              "explicitly written opt-out.") % target)
     if policy_mode not in ["legacy", "exact"]:
         fail("lean_assurance_test policy_mode must be 'legacy' or 'exact'")
     if policy_mode == "legacy":
         # buildifier: disable=print
         print(("WARNING: lean_assurance_test '%s' uses policy_mode = \"legacy\", which is " +
-               "deprecated and scheduled for removal; migrate to policy_mode = \"exact\".") % target)
+               "deprecated; policy_mode = \"exact\" is supported.") % target)
     if testonly_expected_failure != None:
         if policy_mode != "exact" or "assurance-negative-fixture" not in tags:
             fail(("lean_assurance_test '%s': testonly_expected_failure is reserved for exact-policy " +

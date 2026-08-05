@@ -138,8 +138,7 @@ inventories above.
 Every audit also defines `<name>_manifest`, which writes
 `<name>.assurance.txt` and `<name>.assurance.json` after a passing audit.
 
-The `legacy` mode is deprecated and remains temporarily available for
-existing users only as an explicitly written opt-out: it is never the
+The `legacy` mode is a deprecated, explicitly written opt-out: it is never the
 default, and every target that declares `policy_mode = "legacy"` prints a
 load-time deprecation warning in the build log, even on green runs. Its
 checks, scoped to modules matching `module_prefixes` (default: the direct
@@ -161,10 +160,10 @@ fixtures that pass only while their expected policy violations are detected.
 
 ### Portable static runtime
 
-Shared runtime linking remains the default: executables link `-lleanshared`,
+Shared runtime linking is the default: executables link `-lleanshared`,
 carry the toolchain runtime path, and include `libleanshared` in runfiles.
 
-The current portable static mode targets GNU/Linux. For a relocatable
+Portable static mode targets GNU/Linux. For a relocatable
 production executable, select it for the whole build:
 
 ```console
