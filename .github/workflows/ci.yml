@@ -20,21 +20,65 @@ jobs:
     with:
       post_bazel: build //lean/assurance/testdata:demo_assurance_test_manifest
 
-  examples:
+  local_examples:
     name: ${{ matrix.workspace }}
     runs-on: [self-hosted, nixos, lean-hermetic]
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        workspace:
-          - examples/basic_lean
-          - examples/download_toolchain
-          - examples/lake_deps
-          - examples/lake_transitive
+        include:
+          - workspace: examples/basic_lean
+            lean_toolchain: leanprover/lean4:v4.10.0
+          - workspace: examples/lake_deps
+            lean_toolchain: leanprover/lean4:v4.26.0
+          - workspace: examples/lake_transitive
+            lean_toolchain: leanprover/lean4:v4.27.0
     steps:
       - uses: actions/checkout@v4
 
+      - name: Provision explicit local Lean toolchain
+        env:
+          LEAN_TOOLCHAIN: ${{ matrix.lean_toolchain }}
+        run: |
+          set -euo pipefail
+          elan_root=$(nix-build "$GITHUB_WORKSPACE/nixpkgs.nix" --no-out-link -A elan)
+          # LEAN_TOOLCHAIN is supplied by the step environment.
+          # shellcheck disable=SC2153
+          elan_home="$RUNNER_TEMP/rules-lean-elan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${LEAN_TOOLCHAIN##*:}"
+          export PATH="$elan_root/bin:$PATH"
+          export ELAN_HOME="$elan_home"
+          export ELAN_TOOLCHAIN="$LEAN_TOOLCHAIN"
+          elan toolchain install "$ELAN_TOOLCHAIN"
+          lean_path=$(elan which lean)
+          case "$lean_path" in
+            "$ELAN_HOME"/*/bin/lean) ;;
+            *) echo "::error::unexpected Lean path: $lean_path"; exit 1 ;;
+          esac
+          lean --version
+          lean --print-prefix
+          echo "$elan_root/bin" >> "$GITHUB_PATH"
+          echo "ELAN_HOME=$ELAN_HOME" >> "$GITHUB_ENV"
+          echo "ELAN_TOOLCHAIN=$ELAN_TOOLCHAIN" >> "$GITHUB_ENV"
+
       - name: Test standalone workspace
         working-directory: ${{ matrix.workspace }}
+        run: bazel test //... --test_output=errors --color=yes --curses=no --jobs=24 --local_resources=memory=40960
+
+  download_toolchain:
+    name: examples/download_toolchain
+    runs-on: [self-hosted, nixos, lean-hermetic]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify no preinstalled Lean
+        run: |
+          if command -v lean >/dev/null 2>&1; then
+            echo "::error::download-toolchain test requires a runner without Lean on PATH"
+            exit 1
+          fi
+
+      - name: Test standalone workspace
+        working-directory: examples/download_toolchain
         run: bazel test //... --test_output=errors --color=yes --curses=no --jobs=24 --local_resources=memory=40960
