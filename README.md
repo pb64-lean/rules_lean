@@ -78,6 +78,39 @@ Dependencies may provide Lean compilation information, C/C++ linking
 information, or both. `lean_library` can also generate a C header with
 `hdrs_out` and `c_declarations` for functions exported by Lean code.
 
+### Generated Lean sources
+
+Action-owning rules that generate `.lean` files should return the public
+`LeanGeneratedSourceInfo` provider and expose the same direct source depset as
+the `lean_srcs` output group:
+
+```starlark
+load("@rules_lean//lean:defs.bzl", "LeanGeneratedSourceInfo")
+
+return [
+    LeanGeneratedSourceInfo(lean_srcs = generated),
+    OutputGroupInfo(lean_srcs = generated),
+]
+```
+
+Because providers exist only after analysis, use `cquery` to discover and
+build every such generator in the current workspace:
+
+```console
+set -o pipefail
+bazel cquery 'kind(rule, //...)' \
+  --output=starlark \
+  --starlark:expr='str(target.label) if [key for key in providers(target) if key.endswith("//lean:providers.bzl%LeanGeneratedSourceInfo")] else ""' |
+  sed '/^$/d' |
+  sort -u |
+  xargs -r bazel build --output_groups=lean_srcs
+```
+
+The provider is intentionally direct and belongs on the source-generating
+target, not on a compiled `lean_library` wrapper. The provider-key suffix is
+stable across Bzlmod canonical repository names; `sort -u` removes duplicate
+labels reached in multiple configurations.
+
 ### Proof assurance
 
 `lean_assurance_test` audits the compiled `Environment` of its `deps` while

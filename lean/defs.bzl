@@ -39,6 +39,7 @@ load(
     ":providers.bzl",
     _LeanCExportInfo = "LeanCExportInfo",
     _LeanAssuranceInfo = "LeanAssuranceInfo",
+    _LeanGeneratedSourceInfo = "LeanGeneratedSourceInfo",
     _LeanInfo = "LeanInfo",
     _LeanLibraryInfo = "LeanLibraryInfo",
     _LeanNativeClosureInfo = "LeanNativeClosureInfo",
@@ -64,6 +65,7 @@ current_lean_toolchain = _current_lean_toolchain
 
 # Providers
 LeanInfo = _LeanInfo
+LeanGeneratedSourceInfo = _LeanGeneratedSourceInfo
 LeanLibraryInfo = _LeanLibraryInfo
 LeanToolchainInfo = _LeanToolchainInfo
 LeanCExportInfo = _LeanCExportInfo

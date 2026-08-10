@@ -22,6 +22,13 @@ LeanInfo = provider(
     },
 )
 
+LeanGeneratedSourceInfo = provider(
+    doc = "Marks an action-owning code-generation target that directly emits Lean source files.",
+    fields = {
+        "lean_srcs": "depset of directly generated .lean File objects; implementing rules also expose these files as OutputGroupInfo.lean_srcs",
+    },
+)
+
 LeanToolchainInfo = provider(
     doc = "Information about the Lean 4 toolchain.",
     fields = {
