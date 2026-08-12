@@ -3,6 +3,7 @@
 # Bazel
 bazel-*
 .bazelrc.user
+.bazelrc.local
 .bazelbsp/
 
 # Lake build/cache directories
