@@ -5,6 +5,42 @@ server="$TEST_SRCDIR/$1"
 opened_source="$TEST_SRCDIR/$2"
 output="$TEST_UNDECLARED_OUTPUTS_DIR/lsp.stdout"
 errors="$TEST_UNDECLARED_OUTPUTS_DIR/lsp.stderr"
+staged_modules="${server}.lsp_modules"
+
+if [[ ! -d "$staged_modules" ]]; then
+  printf '%s\n' "language-server staged module tree is missing: $staged_modules" >&2
+  exit 1
+fi
+
+# Legacy modules produce declared zero-byte module-system placeholders. They
+# must not reach the server, while real module-system sidecars must survive.
+if find -L "$staged_modules" -type f \( \
+    -name 'LspDependency.ir' -o \
+    -name 'LspDependency.olean.private' -o \
+    -name 'LspDependency.olean.server' \
+  \) -print -quit | grep -q .; then
+  printf '%s\n' "language-server staged a zero-byte module sidecar" >&2
+  exit 1
+fi
+for module in LspModuleDependency LspModuleLeaf; do
+  module_sidecar="$staged_modules/${module}.olean.server"
+  if [[ ! -s "$module_sidecar" ]]; then
+    printf '%s\n' "language-server omitted ${module}'s nonempty module sidecar" >&2
+    exit 1
+  fi
+done
+for module in LspDependency LspModuleDependency LspModuleLeaf; do
+  for suffix in .lean .olean .ilean; do
+    if [[ ! -f "$staged_modules/${module}${suffix}" ]]; then
+      printf '%s\n' "language-server omitted staged ${module}${suffix}" >&2
+      exit 1
+    fi
+  done
+done
+if find -L "$staged_modules" -mindepth 1 -maxdepth 1 -type d -name 'root-*' -print -quit | grep -q .; then
+  printf '%s\n' "language-server did not create a unified module overlay" >&2
+  exit 1
+fi
 
 # The opened file deliberately lives below an invalid lakefile. Also inject a
 # usable LAKE executable: the Bazel launcher must override it, or Lean's
@@ -24,7 +60,7 @@ frame() {
 uri="file://$opened_source"
 initialize='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":"'"$uri"'","capabilities":{}}}'
 initialized='{"jsonrpc":"2.0","method":"initialized","params":{}}'
-did_open='{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"$uri"'","languageId":"lean4","version":1,"text":"import LspDependency\ndef smoke : Nat := lspDependencyValue\n"}}}'
+did_open='{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"$uri"'","languageId":"lean4","version":1,"text":"import LspDependency\nimport LspModuleDependency\ndef smoke : Nat := lspDependencyValue + lspModuleDependencyValue\n"}}}'
 shutdown='{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}'
 exit_notification='{"jsonrpc":"2.0","method":"exit","params":null}'
 
@@ -41,7 +77,13 @@ exit_notification='{"jsonrpc":"2.0","method":"exit","params":null}'
 
 grep -Eq '"id"[[:space:]]*:[[:space:]]*1' "$output"
 grep -q 'textDocument/publishDiagnostics' "$output"
-if grep -Eq "unknown module.*LspDependency|unknown identifier.*lspDependencyValue" "$output" "$errors"; then
+if grep -Eq '"diagnostics"[[:space:]]*:[[:space:]]*\[[[:space:]]*\{' "$output"; then
+  printf '%s\n' "language server published a nonempty diagnostic" >&2
+  sed -n '1,240p' "$output" >&2
+  sed -n '1,240p' "$errors" >&2
+  exit 1
+fi
+if grep -Eq "unknown module.*Lsp(Dependency|ModuleDependency|ModuleLeaf)|unknown identifier.*lsp(Dependency|ModuleDependency|ModuleLeaf)Value|invalid header|object file .* does not exist" "$output" "$errors"; then
   printf '%s\n' "language server could not resolve the declared Lean dependency" >&2
   sed -n '1,240p' "$output" >&2
   sed -n '1,240p' "$errors" >&2

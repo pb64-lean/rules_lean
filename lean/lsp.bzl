@@ -28,25 +28,103 @@ def _source_path(toolchain, relative_path):
         return ""
     return toolchain.toolchain_root.rstrip("/") + "/" + relative_path
 
-def _root_specs(path_entries, artifacts):
-    """Pair every LEAN_PATH root with a declared artifact below that root."""
-    result = []
-    for root in path_entries:
-        normalized = root.rstrip("/")
-        anchor = None
-        relative = ""
-        prefix = normalized + "/"
-        for artifact in artifacts:
-            if artifact.path.startswith(prefix):
-                anchor = artifact
-                relative = artifact.path[len(prefix):]
-                break
-        result.append(struct(
-            root = normalized,
-            anchor = anchor,
-            depth = len(relative.split("/")) if relative else 0,
-        ))
-    return result
+def _module_location(artifact, roots):
+    """Return an artifact's owning root and path in the module namespace."""
+    relative = None
+    matched_root = None
+    for root_value in roots:
+        root = root_value.rstrip("/")
+        prefix = root + "/"
+        if artifact.path.startswith(prefix) and (matched_root == None or len(root) > len(matched_root)):
+            relative = artifact.path[len(prefix):]
+            matched_root = root
+    if relative == None:
+        fail("Lean LSP artifact is not below any LeanInfo root: %s" % artifact.path)
+    return struct(root = matched_root, relative = relative)
+
+def _module_stem(relative):
+    for suffix in [".olean.private", ".olean.server", ".olean", ".ilean", ".lean", ".ir"]:
+        if relative.endswith(suffix):
+            return relative[:-len(suffix)]
+    fail("Lean LSP artifact has an unsupported module suffix: %s" % relative)
+
+def _validate_manifest_field(value, description):
+    if "\t" in value or "\n" in value or "\r" in value:
+        fail("%s contains a character unsupported by the LSP staging manifest: %r" % (description, value))
+
+def _stage_project_modules(ctx, roots, regular_artifacts, module_data):
+    """Build the same unified module overlay used by Lean compile actions."""
+    staged = ctx.actions.declare_directory(ctx.label.name + ".lsp_modules")
+    manifest = ctx.actions.declare_file(ctx.label.name + ".lsp_modules_manifest")
+    manifest_lines = []
+    owners = {}
+
+    for artifact in regular_artifacts:
+        if not artifact.path.endswith(".olean"):
+            continue
+        location = _module_location(artifact, roots)
+        module = _module_stem(location.relative)
+        if module in owners and owners[module] != location.root:
+            fail(
+                "Lean language-server closure contains conflicting module '%s' in '%s' and '%s'" %
+                (module.replace("/", "."), owners[module], location.root),
+            )
+        owners[module] = location.root
+
+    for artifact in regular_artifacts:
+        location = _module_location(artifact, roots)
+        module = _module_stem(location.relative)
+        if module not in owners or owners[module] != location.root:
+            fail("Lean language-server module family is incomplete or has conflicting owners: %s" % module.replace("/", "."))
+        _validate_manifest_field(location.relative, "Lean module path")
+        _validate_manifest_field(artifact.path, "Lean module input path")
+        manifest_lines.append("a\t%s\t%s" % (location.relative, artifact.path))
+
+    for artifact in module_data:
+        location = _module_location(artifact, roots)
+        module = _module_stem(location.relative)
+        if module not in owners or owners[module] != location.root:
+            fail("Lean language-server module family is incomplete or has conflicting owners: %s" % module.replace("/", "."))
+        _validate_manifest_field(location.relative, "Lean module sidecar path")
+        _validate_manifest_field(artifact.path, "Lean module sidecar input path")
+        manifest_lines.append("n\t%s\t%s" % (location.relative, artifact.path))
+
+    ctx.actions.write(
+        output = manifest,
+        content = "\n".join(manifest_lines) + "\n",
+    )
+    ctx.actions.run_shell(
+        arguments = [staged.path, manifest.path],
+        command = r'''set -eu
+STAGED=$1
+MANIFEST=$2
+TAB="$(printf '\t')"
+mkdir -p "$STAGED"
+while IFS="$TAB" read -r kind relative source; do
+  case "$kind" in
+    a|n)
+      if [ "$kind" = n ] && [ ! -s "$source" ]; then
+        continue
+      fi
+      destination="$STAGED/$relative"
+      mkdir -p "${destination%/*}"
+      cp -f "$source" "$destination"
+      ;;
+    *)
+      printf '%s\n' "invalid Lean LSP staging manifest entry: $kind" >&2
+      exit 1
+      ;;
+  esac
+done < "$MANIFEST"
+: > "$STAGED/.rules_lean_lsp_root"
+''',
+        inputs = depset(direct = [manifest] + regular_artifacts + module_data),
+        outputs = [staged],
+        mnemonic = "LeanLspStage",
+        progress_message = "Staging Lean language-server closure for %s" % ctx.label,
+        use_default_shell_env = True,
+    )
+    return staged
 
 def _append_line(variable, expression):
     return '{variable}="${{{variable}:+${variable}:}}${{{expression}}}"'.format(
@@ -58,17 +136,18 @@ def _lean_lsp_server_impl(ctx):
     toolchain = ctx.toolchains[_TOOLCHAIN_TYPE].lean_toolchain
     deps_info = merge_lean_info(ctx.attr.deps)
 
-    project_artifacts = depset(transitive = [
+    regular_artifacts = depset(transitive = [
         deps_info.transitive_oleans,
         deps_info.transitive_ileans,
-        deps_info.transitive_module_data,
         deps_info.transitive_sources,
-    ])
-    project_files = project_artifacts.to_list()
-    roots = _root_specs(deps_info.lean_path_entries.to_list(), project_files)
+    ]).to_list()
+    module_data = deps_info.transitive_module_data.to_list()
+    roots = deps_info.lean_path_entries.to_list()
     import_dirs = deps_info.transitive_import_dirs.to_list()
+    staged_modules = _stage_project_modules(ctx, roots, regular_artifacts, module_data)
 
     lean_runfile = _runfile_path(ctx, toolchain.lean)
+    staged_modules_runfile = _runfile_path(ctx, staged_modules)
 
     lines = [
         "#!/bin/sh",
@@ -78,6 +157,14 @@ def _lean_lsp_server_impl(ctx):
         "  printf '%s\\n' \"lean_lsp_server: $*\" >&2",
         "  exit 1",
         "}",
+        "",
+        "case $0 in /*) RULES_LEAN_LAUNCHER=$0 ;; *) RULES_LEAN_LAUNCHER=$PWD/$0 ;; esac",
+        "if [ -z \"${RUNFILES_DIR:-}\" ] && [ -d \"$RULES_LEAN_LAUNCHER.runfiles\" ]; then",
+        "  RUNFILES_DIR=$RULES_LEAN_LAUNCHER.runfiles",
+        "fi",
+        "if [ -z \"${RUNFILES_MANIFEST_FILE:-}\" ] && [ -f \"$RULES_LEAN_LAUNCHER.runfiles_manifest\" ]; then",
+        "  RUNFILES_MANIFEST_FILE=$RULES_LEAN_LAUNCHER.runfiles_manifest",
+        "fi",
         "",
         # Resolve both directory-mode and manifest-mode runfiles.  The latter's
         # prefix lookup matters for TreeArtifacts, whose manifest may enumerate
@@ -143,19 +230,13 @@ def _lean_lsp_server_impl(ctx):
         "  return 1",
         "}",
         "",
-        "resolve_root() {",
-        "  resolved=$(resolve_runfile \"$1\" \"$2\" f) || return 1",
-        "  depth=$3",
-        "  while [ \"$depth\" -gt 0 ]; do",
-        "    resolved=${resolved%/*}",
-        "    depth=$((depth - 1))",
-        "  done",
-        "  printf '%s\\n' \"$resolved\"",
-        "}",
-        "",
         "LEAN_EXE=$(resolve_runfile %s %s f) || die 'cannot resolve the selected Lean executable'" % (
             _shell_quote(lean_runfile),
             _shell_quote(toolchain.lean.path),
+        ),
+        "STAGED_MODULES=$(resolve_runfile %s %s d) || die 'cannot resolve the staged Lean module closure'" % (
+            _shell_quote(staged_modules_runfile),
+            _shell_quote(staged_modules.path),
         ),
         "",
         "LEAN_HOME=" + _shell_quote(toolchain.toolchain_root),
@@ -183,7 +264,6 @@ def _lean_lsp_server_impl(ctx):
         # silently replace this Bazel-declared closure and can mutate the source
         # tree.  Point LAKE at a path Bazel never declares so the server takes
         # its normal no-Lake fallback and keeps Bazel authoritative.
-        "case $0 in /*) RULES_LEAN_LAUNCHER=$0 ;; *) RULES_LEAN_LAUNCHER=$PWD/$0 ;; esac",
         "export LAKE=\"$RULES_LEAN_LAUNCHER.rules_lean_no_lake\"",
         "",
         "LEAN_PATH_VALUE=$LEAN_STDLIB",
@@ -196,26 +276,10 @@ def _lean_lsp_server_impl(ctx):
         "fi",
     ]
 
-    for index, root in enumerate(roots):
-        variable = "LEAN_PROJECT_ROOT_%d" % index
-        if root.anchor:
-            lines.append("%s=$(resolve_root %s %s %d) || die %s" % (
-                variable,
-                _shell_quote(_runfile_path(ctx, root.anchor)),
-                _shell_quote(root.anchor.path),
-                root.depth,
-                _shell_quote("cannot resolve declared Lean module root " + root.root),
-            ))
-        else:
-            lines.append("%s=$(resolve_runfile '' %s d) || die %s" % (
-                variable,
-                _shell_quote(root.root),
-                _shell_quote("LeanInfo path has no declared artifact and is unavailable: " + root.root),
-            ))
-        lines.extend([
-            _append_line("LEAN_PATH_VALUE", variable),
-            _append_line("LEAN_SRC_PATH_VALUE", variable),
-        ])
+    lines.extend([
+        _append_line("LEAN_PATH_VALUE", "STAGED_MODULES"),
+        _append_line("LEAN_SRC_PATH_VALUE", "STAGED_MODULES"),
+    ])
 
     for index, directory in enumerate(import_dirs):
         variable = "LEAN_IMPORT_ROOT_%d" % index
@@ -243,16 +307,11 @@ def _lean_lsp_server_impl(ctx):
         is_executable = True,
     )
 
-    transitive_runfiles = depset(
-        direct = import_dirs,
-        transitive = [project_artifacts],
-    )
     runtime_files = [toolchain.lean]
     if toolchain.libleanshared:
         runtime_files.append(toolchain.libleanshared)
     runfiles = ctx.runfiles(
-        files = runtime_files,
-        transitive_files = transitive_runfiles,
+        files = runtime_files + import_dirs + [staged_modules],
     )
     for dep in ctx.attr.deps:
         runfiles = runfiles.merge(dep[DefaultInfo].default_runfiles)

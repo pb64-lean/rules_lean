@@ -98,11 +98,17 @@ stdout, and stderr unchanged. The executable and standard-library paths come
 from Bazel's registered, platform-selected Lean toolchain; it never discovers a
 compiler through `PATH` or reconstructs an Elan directory. `LEAN_PATH` and
 `LEAN_SRC_PATH` are deterministic and include the transitive `.olean`, `.ilean`,
-module sidecar, normalized source, and Lake import outputs of `deps`. Those
-outputs are also runfiles, so the launcher works from Bazel's runfiles tree as
-well as from workspace output symlinks. Toolchain standard-library sources are
-used when the distribution supplies `src/lean`; source-stripped toolchains
-continue to work with the project source roots alone.
+normalized source, and Lake import outputs of `deps`. Bazel stages these files
+into the same unified module overlay used by Lean compilation, including only
+nonempty module sidecars (`.ir`, `.olean.private`, and `.olean.server`) because
+ordinary Lean rules declare empty placeholders for modules that do not produce
+them. The launcher therefore works from Bazel's runfiles tree as well as from
+workspace output symlinks without exposing invalid sidecars or separating a
+module from its transitive imports. Toolchain standard-library sources are used
+when the distribution supplies `src/lean`; source-stripped toolchains continue
+to work with the project source roots alone. Analysis fails when two source-built
+roots claim the same logical module, because one language-server process cannot
+serve two conflicting module families safely.
 
 The launcher also disables Lean's implicit `lake setup-file` discovery. This
 prevents a colocated lockfile or Lake manifest from replacing the Bazel-built

@@ -5,7 +5,7 @@ This defines the toolchain type and related infrastructure.
 """
 
 load("//lean:private/runtime_tests.bzl", "runtime_link_test_suite")
-load("//lean:private/lsp_tests.bzl", "lsp_import_test_fixture", "lsp_test_suite")
+load("//lean:private/lsp_tests.bzl", "lsp_collision_test_fixture", "lsp_import_test_fixture", "lsp_test_suite")
 load("//lean:defs.bzl", "lean_binary", "lean_library", "lean_lsp_server", "lean_toolchain")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -71,12 +71,40 @@ lean_library(
     strip_module_prefix = "lean",
 )
 
+lean_library(
+    name = "lsp_smoke_module_leaf",
+    testonly = True,
+    srcs = ["LspModuleLeaf.lean"],
+    strip_module_prefix = "lean",
+)
+
+lean_library(
+    name = "lsp_smoke_module_dependency",
+    testonly = True,
+    srcs = ["LspModuleDependency.lean"],
+    strip_module_prefix = "lean",
+    deps = [":lsp_smoke_module_leaf"],
+)
+
+lsp_collision_test_fixture(
+    name = "lsp_collision_fixture",
+    testonly = True,
+)
+
+lean_lsp_server(
+    name = "lsp_collision_server",
+    testonly = True,
+    deps = [":lsp_collision_fixture"],
+    tags = ["manual"],
+)
+
 lean_lsp_server(
     name = "lsp_smoke_server",
     testonly = True,
     deps = [
         ":lsp_import_fixture",
         ":lsp_smoke_dependency",
+        ":lsp_smoke_module_dependency",
     ],
 )
 
