@@ -435,6 +435,7 @@ def compile_lean_sources(
 
     oleans = []
     ileans = []
+    sources = []
     c_files = []
     o_files = []
     module_names = []
@@ -485,6 +486,7 @@ def compile_lean_sources(
     lean_path = _lean_path_string(toolchain, deps_info, root_path)
     module_data = []
     for m in modules:
+        sources.append(m.src_copy)
         oleans.append(m.olean)
         ileans.append(m.ilean)
         module_data.extend([m.olean_private, m.olean_server, m.ir_file])
@@ -496,11 +498,20 @@ def compile_lean_sources(
     lean_info = LeanInfo(
         olean_files = depset(oleans),
         ilean_files = depset(ileans),
+        source_files = depset(sources),
         c_files = depset(c_files),
         o_files = depset(o_files),
         transitive_oleans = depset(
             direct = oleans,
             transitive = [deps_info.transitive_oleans],
+        ),
+        transitive_ileans = depset(
+            direct = ileans,
+            transitive = [deps_info.transitive_ileans],
+        ),
+        transitive_sources = depset(
+            direct = sources,
+            transitive = [deps_info.transitive_sources],
         ),
         transitive_module_data = depset(
             direct = module_data,
@@ -529,6 +540,7 @@ def compile_lean_sources(
     return struct(
         oleans = oleans,
         ileans = ileans,
+        sources = sources,
         c_files = c_files,
         o_files = o_files,
         module_names = module_names,

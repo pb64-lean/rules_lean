@@ -191,9 +191,12 @@ def _lean_lake_library_impl(ctx):
     lean_info = LeanInfo(
         olean_files = depset(),
         ilean_files = depset(),
+        source_files = depset(),
         c_files = depset(),
         o_files = depset(),
         transitive_oleans = depset(),
+        transitive_ileans = depset(),
+        transitive_sources = depset(),
         transitive_module_data = depset(),
         transitive_c_files = depset(),
         transitive_o_files = depset(),

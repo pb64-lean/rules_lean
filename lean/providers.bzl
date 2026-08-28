@@ -10,9 +10,12 @@ LeanInfo = provider(
     fields = {
         "olean_files": "depset of .olean files (compiled Lean modules)",
         "ilean_files": "depset of .ilean files (language server index)",
+        "source_files": "depset of normalized .lean source outputs placed beside this target's compiled modules",
         "c_files": "depset of extracted .c files",
         "o_files": "depset of compiled .o files", 
         "transitive_oleans": "depset of all transitive .olean files",
+        "transitive_ileans": "depset of all transitive .ilean files",
+        "transitive_sources": "depset of all transitive normalized .lean source outputs",
         "transitive_module_data": "depset of transitive module-system sidecar files (.ir, .olean.private, .olean.server) that must travel with the oleans",
         "transitive_c_files": "depset of all transitive .c files",
         "transitive_o_files": "depset of all transitive .o files",
@@ -92,6 +95,8 @@ LeanAssuranceInfo = provider(
 def _merge_lean_info(deps):
     """Merge LeanInfo from multiple dependencies into combined depsets."""
     transitive_oleans = []
+    transitive_ileans = []
+    transitive_sources = []
     transitive_module_data = []
     transitive_c_files = []
     transitive_o_files = []
@@ -102,6 +107,14 @@ def _merge_lean_info(deps):
         if LeanInfo in dep:
             info = dep[LeanInfo]
             transitive_oleans.append(info.transitive_oleans)
+            # Keep consumers compatible with LeanInfo values produced by rules
+            # written before these language-server fields were added.
+            if hasattr(info, "transitive_ileans") and info.transitive_ileans != None:
+                transitive_ileans.append(info.transitive_ileans)
+            else:
+                transitive_ileans.append(info.ilean_files)
+            if hasattr(info, "transitive_sources") and info.transitive_sources != None:
+                transitive_sources.append(info.transitive_sources)
             transitive_module_data.append(info.transitive_module_data)
             transitive_c_files.append(info.transitive_c_files)
             transitive_o_files.append(info.transitive_o_files)
@@ -110,6 +123,8 @@ def _merge_lean_info(deps):
 
     return struct(
         transitive_oleans = depset(transitive = transitive_oleans),
+        transitive_ileans = depset(transitive = transitive_ileans),
+        transitive_sources = depset(transitive = transitive_sources),
         transitive_module_data = depset(transitive = transitive_module_data),
         transitive_c_files = depset(transitive = transitive_c_files),
         transitive_o_files = depset(transitive = transitive_o_files),

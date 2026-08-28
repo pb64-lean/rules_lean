@@ -42,6 +42,23 @@ _LEAN4_RELEASES = {
     },
 }
 
+_LEAN_STDLIB_SOURCE_PATH = "src/lean"
+
+def lean_stdlib_source_path():
+    """Repository-relative source root shipped by supported Lean distributions."""
+    return _LEAN_STDLIB_SOURCE_PATH
+
+def toolchain_required_paths(shared_lib_ext):
+    """The filesystem contract shared by archive, local, and Nix toolchains."""
+    return [
+        "bin/lean",
+        "bin/leanc",
+        "bin/lake",
+        "include/lean/lean.h",
+        "lib/lean",
+        "lib/lean/libleanshared.%s" % shared_lib_ext,
+    ]
+
 def render_portable_runtime_attr(has_archive):
     """Render the generated lean_toolchain attribute for a portable archive."""
     relative_path = "lib/lean/libleanportable.a"
@@ -130,14 +147,7 @@ def _validate_sha256(digest, context):
 def _validate_installation(repository_ctx, root, expected_version = ""):
     """Validate the common filesystem contract of every Lean toolchain kind."""
     prefix = root + "/" if root else ""
-    required = [
-        "bin/lean",
-        "bin/leanc",
-        "bin/lake",
-        "include/lean/lean.h",
-        "lib/lean",
-        "lib/lean/libleanshared.%s" % _shared_library_extension(repository_ctx),
-    ]
+    required = toolchain_required_paths(_shared_library_extension(repository_ctx))
     missing = [p for p in required if not repository_ctx.path(prefix + p).exists]
     if missing:
         fail("Invalid Lean toolchain root %s; missing: %s" % (root or ".", ", ".join(missing)))
@@ -216,7 +226,7 @@ filegroup(
 
 filegroup(
     name = "stdlib_sources",
-    srcs = glob(["lib/lean/**/*.lean"], allow_empty = True),
+    srcs = glob(["{lean_src_path}/**/*.lean"], allow_empty = True),
 )
 
 filegroup(
@@ -248,7 +258,7 @@ lean_toolchain(
 {leanchecker_attr}    lake = ":lake_bin",
     runtime_headers = ":runtime_headers",
     lean_path = "lib/lean",
-    lean_src_path = "lib/lean",
+    lean_src_path = "{lean_src_path}",
     lean_include = "include",
     lean_lib = "lib/lean",
     libleanshared = "lib/lean/libleanshared.{shared_lib_ext}",
@@ -317,7 +327,7 @@ toolchain(
 )
 
 # Export paths for toolchain definition
-exports_files(glob(["bin/*", "lib/**", "include/**"], allow_empty = True))
+exports_files(glob(["bin/*", "lib/**", "include/**", "src/**"], allow_empty = True))
 '''.format(
         version = actual_version,
         shared_lib_ext = shared_lib_ext,
@@ -326,6 +336,7 @@ exports_files(glob(["bin/*", "lib/**", "include/**"], allow_empty = True))
         leanchecker_target = _leanchecker_target(repository_ctx.path("bin/leanchecker").exists),
         leanchecker_attr = _leanchecker_attr(repository_ctx.path("bin/leanchecker").exists),
         portable_runtime_attr = _portable_runtime_attr(repository_ctx, ""),
+        lean_src_path = _LEAN_STDLIB_SOURCE_PATH,
     )
     
     repository_ctx.file("BUILD.bazel", build_content)
@@ -413,6 +424,8 @@ def _lean_local_toolchain_repository_impl(repository_ctx):
     repository_ctx.symlink(lean_home + "/bin", "bin")
     repository_ctx.symlink(lean_home + "/lib", "lib")
     repository_ctx.symlink(lean_home + "/include", "include")
+    if repository_ctx.path(lean_home + "/src").exists:
+        repository_ctx.symlink(lean_home + "/src", "src")
     
     # Detect platform to determine shared library extension
     shared_lib_ext = _shared_library_extension(repository_ctx)
@@ -442,6 +455,16 @@ filegroup(
 )
 
 filegroup(
+    name = "stdlib_oleans",
+    srcs = glob(["lib/lean/**/*.olean"], allow_empty = True),
+)
+
+filegroup(
+    name = "stdlib_sources",
+    srcs = glob(["{lean_src_path}/**/*.lean"], allow_empty = True),
+)
+
+filegroup(
     name = "runtime_headers",
     srcs = glob(["include/**/*.h"], allow_empty = True),
 )
@@ -465,7 +488,7 @@ lean_toolchain(
 {leanchecker_attr}    lake = ":lake_bin",
     runtime_headers = ":runtime_headers",
     lean_path = "lib/lean",
-    lean_src_path = "lib/lean",
+    lean_src_path = "{lean_src_path}",
     lean_include = "include",
     lean_lib = "lib/lean",
     libleanshared = "lib/lean/libleanshared.{shared_lib_ext}",
@@ -542,6 +565,7 @@ exports_files(glob(["bin/*", "lib/lean/libleanshared.*", "lib/lean/libleanportab
         leanchecker_target = _leanchecker_target(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
         leanchecker_attr = _leanchecker_attr(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
         portable_runtime_attr = _portable_runtime_attr(repository_ctx, lean_home),
+        lean_src_path = _LEAN_STDLIB_SOURCE_PATH,
     )
     
     repository_ctx.file("BUILD.bazel", build_content)
@@ -621,6 +645,8 @@ def _lean_nix_toolchain_repository_impl(repository_ctx):
     repository_ctx.symlink(lean_home + "/bin", "bin")
     repository_ctx.symlink(lean_home + "/lib", "lib")
     repository_ctx.symlink(lean_home + "/include", "include")
+    if repository_ctx.path(lean_home + "/src").exists:
+        repository_ctx.symlink(lean_home + "/src", "src")
 
     # Detect shared library extension
     shared_lib_ext = _shared_library_extension(repository_ctx)
@@ -651,6 +677,16 @@ filegroup(
 )
 
 filegroup(
+    name = "stdlib_oleans",
+    srcs = glob(["lib/lean/**/*.olean"], allow_empty = True),
+)
+
+filegroup(
+    name = "stdlib_sources",
+    srcs = glob(["{lean_src_path}/**/*.lean"], allow_empty = True),
+)
+
+filegroup(
     name = "runtime_headers",
     srcs = glob(["include/**/*.h"], allow_empty = True),
 )
@@ -674,7 +710,7 @@ lean_toolchain(
 {leanchecker_attr}    lake = ":lake_bin",
     runtime_headers = ":runtime_headers",
     lean_path = "lib/lean",
-    lean_src_path = "lib/lean",
+    lean_src_path = "{lean_src_path}",
     lean_include = "include",
     lean_lib = "lib/lean",
     libleanshared = "lib/lean/libleanshared.{shared_lib_ext}",
@@ -751,6 +787,7 @@ exports_files(glob(["bin/*", "lib/lean/libleanshared.*", "lib/lean/libleanportab
         leanchecker_target = _leanchecker_target(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
         leanchecker_attr = _leanchecker_attr(repository_ctx.path(lean_home + "/bin/leanchecker").exists),
         portable_runtime_attr = _portable_runtime_attr(repository_ctx, lean_home),
+        lean_src_path = _LEAN_STDLIB_SOURCE_PATH,
     )
 
     repository_ctx.file("BUILD.bazel", build_content)

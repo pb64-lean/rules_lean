@@ -27,6 +27,10 @@ load(
     _lean_lake_library = "lean_lake_library",
 )
 load(
+    ":lsp.bzl",
+    _lean_lsp_server = "lean_lsp_server",
+)
+load(
     ":assurance.bzl",
     _DEFAULT_ALLOWED_AXIOMS = "DEFAULT_ALLOWED_AXIOMS",
     _lean_assurance_test = "lean_assurance_test",
@@ -63,6 +67,7 @@ lean_test = _lean_test
 lean_assurance_test = _lean_assurance_test
 lean_runtime_headers = _lean_runtime_headers
 lean_lake_library = _lean_lake_library
+lean_lsp_server = _lean_lsp_server
 lean_c_library = _lean_c_library
 lean_generated_c_file = _lean_generated_c_file
 lean_toolchain = _lean_toolchain

@@ -1,7 +1,12 @@
 """Focused analysis tests for Lean runtime link selection."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//lean:repositories.bzl", "render_portable_runtime_attr")
+load(
+    "//lean:repositories.bzl",
+    "lean_stdlib_source_path",
+    "render_portable_runtime_attr",
+    "toolchain_required_paths",
+)
 load(
     "//lean:private/compile.bzl",
     "lean_runtime_inputs",
@@ -242,6 +247,9 @@ _archive_tool_test = analysistest.make(_archive_tool_test_impl)
 
 def _repository_template_test_impl(ctx):
     env = unittest.begin(ctx)
+    asserts.equals(env, "src/lean", lean_stdlib_source_path())
+    required = toolchain_required_paths("so")
+    asserts.false(env, "src/lean" in required)
     asserts.equals(env, "", render_portable_runtime_attr(False))
     asserts.equals(
         env,

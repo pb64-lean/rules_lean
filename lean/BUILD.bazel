@@ -5,7 +5,8 @@ This defines the toolchain type and related infrastructure.
 """
 
 load("//lean:private/runtime_tests.bzl", "runtime_link_test_suite")
-load("//lean:defs.bzl", "lean_binary", "lean_library", "lean_toolchain")
+load("//lean:private/lsp_tests.bzl", "lsp_import_test_fixture", "lsp_test_suite")
+load("//lean:defs.bzl", "lean_binary", "lean_library", "lean_lsp_server", "lean_toolchain")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 
 package(default_visibility = ["//visibility:public"])
@@ -51,10 +52,46 @@ lean_library(
     srcs = ["private/testdata/PortableRuntimeSupport.lean"],
 )
 
+lsp_import_test_fixture(
+    name = "lsp_import_fixture",
+    testonly = True,
+)
+
 lean_library(
     name = "runtime_link_leaf_b",
     testonly = True,
     srcs = ["private/testdata/PortableRuntimeSupport.lean"],
+)
+
+lean_library(
+    name = "lsp_smoke_dependency",
+    testonly = True,
+    srcs = ["LspDependency.lean"],
+    strip_module_prefix = "lean",
+)
+
+lean_lsp_server(
+    name = "lsp_smoke_server",
+    testonly = True,
+    deps = [
+        ":lsp_import_fixture",
+        ":lsp_smoke_dependency",
+    ],
+)
+
+sh_test(
+    name = "lsp_smoke_test",
+    srcs = ["private/lsp_smoke_test.sh"],
+    args = [
+        "$(rlocationpath :lsp_smoke_server)",
+        "$(rlocationpath private/lsp_workspace/LspOpen.lean)",
+    ],
+    data = [
+        ":lsp_smoke_server",
+        "private/lsp_workspace/LspOpen.lean",
+        "private/lsp_workspace/lakefile.toml",
+    ],
+    size = "small",
 )
 
 # Native C++ consumption is the strongest propagation check: no lean_binary
@@ -86,3 +123,4 @@ lean_binary(
 )
 
 runtime_link_test_suite(name = "runtime_link_tests")
+lsp_test_suite(name = "lsp_analysis_tests")

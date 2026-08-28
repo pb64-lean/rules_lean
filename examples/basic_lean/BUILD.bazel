@@ -1,5 +1,5 @@
 # examples/basic_lean/BUILD.bazel
-load("@rules_lean//lean:defs.bzl", "lean_library", "lean_test")
+load("@rules_lean//lean:defs.bzl", "lean_library", "lean_lsp_server", "lean_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -7,6 +7,13 @@ package(default_visibility = ["//visibility:public"])
 lean_library(
     name = "hello",
     srcs = ["Hello.lean"],
+)
+
+# Editor/remote-development entry point. It uses the same registered Lean
+# toolchain and compiled dependency closure as the build.
+lean_lsp_server(
+    name = "lean_lsp",
+    deps = [":hello"],
 )
 
 # Unit test for the `hello` library. Run via `bazel test //:hello_test`;

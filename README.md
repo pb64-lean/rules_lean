@@ -55,12 +55,13 @@ Load the rules from `@rules_lean//lean:defs.bzl`.
 | `lean_library` | Compiles Lean modules and produces compiled Lean outputs, a static archive, and `CcInfo`. |
 | `lean_binary` | Compiles and links a Lean program as a native executable. |
 | `lean_test` | Compiles and links a Lean program and runs it with `bazel test`; its exit code is the test result. |
+| `lean_lsp_server` | Runs the selected toolchain's Lean language server with the compiled, indexed, and source outputs of its dependency closure. |
 | `lean_assurance_test` | Audits compiled Lean libraries for proof holes, axioms, and trust-boundary surface, with policy-driven failure. |
 
 For example:
 
 ```starlark
-load("@rules_lean//lean:defs.bzl", "lean_library", "lean_test")
+load("@rules_lean//lean:defs.bzl", "lean_library", "lean_lsp_server", "lean_test")
 
 lean_library(
     name = "hello",
@@ -72,11 +73,42 @@ lean_test(
     srcs = ["HelloTest.lean"],
     deps = [":hello"],
 )
+
+lean_lsp_server(
+    name = "lean_lsp",
+    deps = [":hello"],
+)
 ```
 
 Dependencies may provide Lean compilation information, C/C++ linking
 information, or both. `lean_library` can also generate a C header with
 `hdrs_out` and `c_declarations` for functions exported by Lean code.
+
+### Language server
+
+`lean_lsp_server` is a no-argument executable entry point for editors and
+remote-development hosts:
+
+```console
+bazel run //:lean_lsp
+```
+
+It executes `lean --server` from the caller's workspace directory with stdin,
+stdout, and stderr unchanged. The executable and standard-library paths come
+from Bazel's registered, platform-selected Lean toolchain; it never discovers a
+compiler through `PATH` or reconstructs an Elan directory. `LEAN_PATH` and
+`LEAN_SRC_PATH` are deterministic and include the transitive `.olean`, `.ilean`,
+module sidecar, normalized source, and Lake import outputs of `deps`. Those
+outputs are also runfiles, so the launcher works from Bazel's runfiles tree as
+well as from workspace output symlinks. Toolchain standard-library sources are
+used when the distribution supplies `src/lean`; source-stripped toolchains
+continue to work with the project source roots alone.
+
+The launcher also disables Lean's implicit `lake setup-file` discovery. This
+prevents a colocated lockfile or Lake manifest from replacing the Bazel-built
+closure (or building into the source tree) when a buffer opens. Use `lake serve`
+directly for a Lake-owned project; `lean_lsp_server` is the Bazel-owned entry
+point.
 
 ### Generated Lean sources
 

@@ -202,7 +202,7 @@
     },
     "@@rules_lean+//lean:extensions.bzl%lean": {
       "general": {
-        "bzlTransitiveDigest": "sNAKOvirNsXUwCR12JmUfmNEK6pQLBjbMBBgEL4Kl+w=",
+        "bzlTransitiveDigest": "fyV4xBY1EynsYPEt5Cxdyr58E2ETsUoHnosKrZyyDP0=",
         "usagesDigest": "TBFHDV6ZFS9tq16HgbEMC/xQyslu6iY9HHpQkTboHUM=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
