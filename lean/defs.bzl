@@ -36,6 +36,10 @@ load(
     _lean_c_library = "lean_c_library",
 )
 load(
+    ":generated_c_file.bzl",
+    _lean_generated_c_file = "lean_generated_c_file",
+)
+load(
     ":providers.bzl",
     _LeanCExportInfo = "LeanCExportInfo",
     _LeanAssuranceInfo = "LeanAssuranceInfo",
@@ -60,6 +64,7 @@ lean_assurance_test = _lean_assurance_test
 lean_runtime_headers = _lean_runtime_headers
 lean_lake_library = _lean_lake_library
 lean_c_library = _lean_c_library
+lean_generated_c_file = _lean_generated_c_file
 lean_toolchain = _lean_toolchain
 current_lean_toolchain = _current_lean_toolchain
 
