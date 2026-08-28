@@ -1,5 +1,7 @@
 """Regression tests for the development Nix-backed Lean toolchain."""
 
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
 sh_test(
     name = "gc_root_test",
     size = "small",

@@ -8,6 +8,7 @@ load("//lean:private/runtime_tests.bzl", "runtime_link_test_suite")
 load("//lean:private/lsp_tests.bzl", "lsp_import_test_fixture", "lsp_test_suite")
 load("//lean:defs.bzl", "lean_binary", "lean_library", "lean_lsp_server", "lean_toolchain")
 load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
