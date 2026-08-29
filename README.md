@@ -5,7 +5,8 @@
 Bazel build rules and Bzlmod toolchain configuration for Lean 4.
 
 `rules_lean` compiles Lean modules, links native executables, runs Lean programs
-as Bazel tests, and makes locked Lake packages available to Bazel targets.
+as Bazel tests, and makes locked or prebuilt Lake packages available to Bazel
+targets.
 
 ## Setup
 
@@ -55,6 +56,7 @@ Load the rules from `@rules_lean//lean:defs.bzl`.
 | `lean_library` | Compiles Lean modules and produces compiled Lean outputs, a static archive, and `CcInfo`. |
 | `lean_binary` | Compiles and links a Lean program as a native executable. |
 | `lean_test` | Compiles and links a Lean program and runs it with `bazel test`; its exit code is the test result. |
+| `lean_prebuilt_lake_library` | Exposes an existing Lake cache as a Lean dependency, with optional lazy native linking. |
 | `lean_lsp_server` | Runs the selected toolchain's Lean language server with the compiled, indexed, and source outputs of its dependency closure. |
 | `lean_assurance_test` | Audits compiled Lean libraries for proof holes, axioms, and trust-boundary surface, with policy-driven failure. |
 
@@ -298,6 +300,74 @@ After changing the lakefile, run `lake update` and commit the refreshed
 manifest. When `lean_toolchain` is supplied, its version is checked against the
 registered Bazel toolchain before the Lake action runs.
 
+### Prebuilt Lake libraries
+
+`lean_prebuilt_lake_library` is the generic bridge from an existing Lake cache
+to Bazel-native Lean targets:
+
+```starlark
+load("@rules_lean//lean:defs.bzl", "lean_prebuilt_lake_library")
+
+lean_prebuilt_lake_library(
+    name = "prebuilt",
+    srcs = glob([".lake/build/lib/lean/**"]),
+    import_roots = [".lake/build/lib/lean/Package.olean"],
+    native_srcs = glob([".lake/build/ir/**/*.c"]),
+    expected_lean_version = "4.33.1",
+)
+```
+
+Every `import_roots` file is a marker: its parent directory becomes one
+`LEAN_PATH` root, and cache files under that parent are staged with their
+relative paths intact. At least one marker is required. The registered Lean
+toolchain must match `expected_lean_version` (with an optional leading `v`
+ignored). Generated Lean C selected by `native_srcs` is compiled and archived
+only when a consumer requests the native `CcInfo` closure or the `native`
+output group; import-only default builds do not realize those outputs. Optional
+`sources` and the original cache inputs are available through the
+`prebuilt_sources` and `prebuilt_cache` output groups, respectively, and are not
+added to dependent executables' runfiles.
+
+### Mathlib cache
+
+The `lean.mathlib` extension tag materializes an exactly locked Mathlib cache:
+
+```starlark
+lean.mathlib(
+    name = "mathlib",
+    manifest = "//:lake-manifest.json",
+    lean_toolchain = "//:lean-toolchain",
+    module_roots = ["Mathlib.Data.Nat.Factorial.Basic"],
+    allow_source_fallback = False,
+)
+use_repo(lean, "mathlib")
+```
+
+The committed root manifest must pin Mathlib to a full 40-character Git commit
+and contain every package in that checkout's own manifest. The manifest schema
+and each inherited package's `type`, `url`, `rev`, `subDir`, `manifestFile`, and
+`configFile` must match upstream exactly; dependency overrides fail.
+
+The committed root `lean-toolchain` must match Mathlib's file byte-for-byte and
+contain one exact `<origin>:v<version>` pin. Both the selected Lean and Lake
+executables are checked against that version. Set `toolchain` to a registered
+extension toolchain name when more than one is declared; it is inferred only
+when exactly one exists. This selects the executables used during repository
+materialization. Configured targets still use normal Bazel toolchain resolution
+and fail the prebuilt version check if a different version is active, so only
+one Lean version should be registered for a given target configuration.
+
+`module_roots` contains dotted Lean module names. The official cache command is
+asked for those roots and their transitive import closure, and each requested
+root must materialize a complete `.olean`, `.ilean`, IR/module-sidecar, and
+generated-C family. The cache client is first bootstrapped from the pinned
+checkout; all outputs from that helper build are discarded before the copied
+client materializes the official closure, so helper modules are never exposed
+as Mathlib dependencies. Cache command failures and incomplete transitive
+module families fail closed by default. Setting `allow_source_fallback = True`
+explicitly permits the same pinned, root-scoped library closure to be built from
+source, which can be substantially more expensive.
+
 ## Examples
 
 Each example is a standalone Bzlmod workspace:
@@ -309,3 +379,6 @@ Each example is a standalone Bzlmod workspace:
 - [`examples/lake_deps`](examples/lake_deps) consumes a direct Lake package.
 - [`examples/lake_transitive`](examples/lake_transitive) consumes a Lake package
   with a transitive dependency.
+- [`examples/mathlib_deps`](examples/mathlib_deps) consumes an exactly pinned
+  subset of Mathlib through its official prebuilt cache and exercises native
+  linking.

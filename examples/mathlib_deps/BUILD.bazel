@@ -1,0 +1,22 @@
+# examples/mathlib_deps/BUILD.bazel
+load("@rules_lean//lean:defs.bzl", "lean_library", "lean_test")
+
+package(default_visibility = ["//visibility:public"])
+
+lean_library(
+    name = "mathlib_proof",
+    srcs = ["MathlibProof.lean"],
+    deps = ["@mathlib//:Mathlib"],
+)
+
+lean_test(
+    name = "mathlib_native_smoke",
+    size = "small",
+    srcs = ["MathlibNativeSmoke.lean"],
+    deps = [":mathlib_proof"],
+)
+
+test_suite(
+    name = "smoke_test",
+    tests = [":mathlib_native_smoke"],
+)

@@ -1,0 +1,29 @@
+# examples/mathlib_deps/MODULE.bazel
+"""Example: consume the pinned Mathlib cache as a Bazel dependency."""
+
+module(
+    name = "mathlib_deps_example",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "rules_lean", version = "0.1.0")
+local_path_override(
+    module_name = "rules_lean",
+    path = "../..",
+)
+
+lean = use_extension("@rules_lean//lean:extensions.bzl", "lean")
+lean.local_toolchain(
+    name = "lean4",
+    expected_version = "4.33.1",
+)
+lean.mathlib(
+    name = "mathlib",
+    allow_source_fallback = False,
+    lean_toolchain = "//:lean-toolchain",
+    manifest = "//:lake-manifest.json",
+    module_roots = ["Mathlib.Data.Nat.Factorial.Basic"],
+)
+use_repo(lean, "lean4_toolchain", "mathlib")
+
+register_toolchains("@lean4_toolchain//:all")

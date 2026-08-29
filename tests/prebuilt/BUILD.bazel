@@ -1,0 +1,5 @@
+"""Analysis coverage for prebuilt Lean cache libraries."""
+
+load("//lean:private/prebuilt_tests.bzl", "prebuilt_test_suite")
+
+prebuilt_test_suite(name = "prebuilt_analysis_tests")
