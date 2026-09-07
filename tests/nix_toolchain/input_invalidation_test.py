@@ -6,6 +6,7 @@ the toolchain repository avoids loading its generated BUILD dependencies.
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -39,8 +40,13 @@ toolchain(
         write(workspace / "BUILD.bazel", 'exports_files(["toolchain.nix", "pin.txt"])\n')
         # Keep Bazelisk on the same version as the parent instead of selecting
         # an unrelated default version in the newly created workspace.
-        version = subprocess.check_output([bazel, "--version"], text=True).split()[-1]
-        write(workspace / ".bazelversion", version + "\n")
+        output = subprocess.check_output([bazel, "--version"], text=True)
+        # Nix's build reports e.g. "bazel 8.5.0- (@non-git)". Its launcher
+        # still selects binaries by the release version, without that stamp.
+        version = re.search(r"^bazel (\d+\.\d+\.\d+(?:rc\d+)?)\b", output)
+        if version is None:
+            raise RuntimeError(f"Unrecognized Bazel version: {output!r}")
+        write(workspace / ".bazelversion", version.group(1) + "\n")
         write(workspace / "toolchain.nix", "first\n")
         write(workspace / "pin.txt", "alpha\n")
 

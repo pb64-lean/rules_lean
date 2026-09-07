@@ -55,7 +55,18 @@ jobs:
           # can therefore leave this supposedly isolated toolchain installed,
           # and `elan toolchain install` treats that harmless state as an error.
           rm -rf "$ELAN_HOME"
-          elan toolchain install "$ELAN_TOOLCHAIN"
+          # Release downloads can be interrupted by a connection reset. Retry
+          # provisioning only; compilation and test failures are never retried.
+          for attempt in 1 2 3; do
+            if elan toolchain install "$ELAN_TOOLCHAIN"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "::warning::Lean download failed; retrying provisioning (attempt $((attempt + 1))/3)"
+            sleep "$((attempt * 5))"
+          done
           lean_path=$(elan which lean)
           case "$lean_path" in
             "$ELAN_HOME"/*/bin/lean) ;;
