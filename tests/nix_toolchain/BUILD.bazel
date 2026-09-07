@@ -14,7 +14,10 @@ sh_test(
         "input_invalidation_test.py",
         "//lean:repositories.bzl",
     ],
-    env_inherit = ["PATH"],
+    env_inherit = [
+        "JAVA_HOME",
+        "PATH",
+    ],
     tags = ["local"],
     target_compatible_with = select({
         "@platforms//os:linux": [],

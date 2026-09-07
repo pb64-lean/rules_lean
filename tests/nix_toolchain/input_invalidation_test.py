@@ -73,8 +73,18 @@ Path(args[args.index("--out-link") + 1]).symlink_to(installation)
 print(installation)
 ''', True)
         environment = dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"])
+        # Discover the launcher's actual JVM in an isolated batch process.
+        # Nix may supply it through JAVA_HOME or the system bazelrc, instead of
+        # an embedded JDK or javac on PATH. Never query the parent server here:
+        # it is waiting for this test and would deadlock.
+        output_root = "--output_user_root=" + str(root / "bazel")
+        java_home = subprocess.check_output(
+            [bazel, "--batch", "--nohome_rc", "--noworkspace_rc", "--bazelrc=/dev/null", output_root,
+             "info", "java-home"],
+            cwd=workspace, env=environment, text=True, timeout=90,
+        ).strip()
         command = [bazel, "--ignore_all_rc_files", "--batch",
-                   "--output_user_root=" + str(root / "bazel"), "fetch",
+                   "--server_javabase=" + java_home, output_root, "fetch",
                    "--repo=@probe", "--lockfile_mode=off", "--enable_bzlmod"]
 
         def fetch(expected):
