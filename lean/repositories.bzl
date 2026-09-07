@@ -602,11 +602,12 @@ def _lean_nix_toolchain_repository_impl(repository_ctx):
     if not nix_build:
         fail("nix-build not found in PATH. Install Nix: https://nixos.org/download")
 
-    # Register nix_file and its dependencies as inputs so Bazel
-    # re-fetches when they change
+    # Resolving labels with path() does not track their contents. Explicitly
+    # watch every declared Nix input so changing a pin refreshes the toolchain.
     nix_file = repository_ctx.path(repository_ctx.attr.nix_file)
+    repository_ctx.watch(nix_file)
     for dep in repository_ctx.attr.nix_file_deps:
-        repository_ctx.path(dep)
+        repository_ctx.watch(repository_ctx.path(dep))
 
     attr = repository_ctx.attr.attr
 
