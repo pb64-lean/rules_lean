@@ -1,4 +1,5 @@
 load("//lean:defs.bzl", "lean_library", "lean_test")
+load(":generated.bzl", "generated_actions_test", "generated_sources")
 
 lean_library(
     name = "legacy",
@@ -17,4 +18,30 @@ lean_test(
         ":legacy",
         "//tests/compile/Modules:leaf",
     ],
+)
+
+generated_sources(
+    name = "generated_sources",
+    testonly = True,
+)
+
+lean_library(
+    name = "generated",
+    testonly = True,
+    srcs = [":generated_sources"],
+    strip_module_prefix = "tests/compile",
+)
+
+generated_actions_test(
+    name = "generated_actions_test",
+    size = "small",
+    target_under_test = ":generated",
+)
+
+lean_test(
+    name = "generated_test",
+    size = "small",
+    srcs = ["GeneratedTest.lean"],
+    strip_module_prefix = "tests/compile",
+    deps = [":generated"],
 )

@@ -29,6 +29,7 @@ LeanGeneratedSourceInfo = provider(
     doc = "Marks an action-owning code-generation target that directly emits Lean source files.",
     fields = {
         "lean_srcs": "depset of directly generated .lean File objects; implementing rules also expose these files as OutputGroupInfo.lean_srcs",
+        "module_deps": "Optional complete dict of generated source File to its directly imported generated source Files, enabling one compilation action per module",
     },
 )
 
@@ -92,7 +93,7 @@ LeanAssuranceInfo = provider(
     },
 )
 
-def _merge_lean_info(deps):
+def _merge_lean_info(deps, infos = []):
     """Merge LeanInfo from multiple dependencies into combined depsets."""
     transitive_oleans = []
     transitive_ileans = []
@@ -103,23 +104,19 @@ def _merge_lean_info(deps):
     lean_path_entries = []
     transitive_import_dirs = []
 
-    for dep in deps:
-        if LeanInfo in dep:
-            info = dep[LeanInfo]
-            transitive_oleans.append(info.transitive_oleans)
-            # Keep consumers compatible with LeanInfo values produced by rules
-            # written before these language-server fields were added.
-            if hasattr(info, "transitive_ileans") and info.transitive_ileans != None:
-                transitive_ileans.append(info.transitive_ileans)
-            else:
-                transitive_ileans.append(info.ilean_files)
-            if hasattr(info, "transitive_sources") and info.transitive_sources != None:
-                transitive_sources.append(info.transitive_sources)
-            transitive_module_data.append(info.transitive_module_data)
-            transitive_c_files.append(info.transitive_c_files)
-            transitive_o_files.append(info.transitive_o_files)
-            lean_path_entries.append(info.lean_path_entries)
-            transitive_import_dirs.append(info.transitive_import_dirs)
+    for info in [dep[LeanInfo] for dep in deps if LeanInfo in dep] + infos:
+        transitive_oleans.append(info.transitive_oleans)
+        if hasattr(info, "transitive_ileans") and info.transitive_ileans != None:
+            transitive_ileans.append(info.transitive_ileans)
+        else:
+            transitive_ileans.append(info.ilean_files)
+        if hasattr(info, "transitive_sources") and info.transitive_sources != None:
+            transitive_sources.append(info.transitive_sources)
+        transitive_module_data.append(info.transitive_module_data)
+        transitive_c_files.append(info.transitive_c_files)
+        transitive_o_files.append(info.transitive_o_files)
+        lean_path_entries.append(info.lean_path_entries)
+        transitive_import_dirs.append(info.transitive_import_dirs)
 
     return struct(
         transitive_oleans = depset(transitive = transitive_oleans),

@@ -147,12 +147,11 @@ def _compile_native_sources(ctx, toolchain):
         include_dir = toolchain.toolchain_root + "/" + toolchain.lean_include
     else:
         include_dir = toolchain.lean_include
-    for index, source in enumerate(_unique_files(ctx.files.native_srcs)):
+    for source in _unique_files(ctx.files.native_srcs):
         if source.is_directory:
             fail("lean_prebuilt_lake_library native_srcs must enumerate .c files, got directory %s" % source.path)
-        basename = source.basename[:-2] if source.basename.endswith(".c") else source.basename
         output = ctx.actions.declare_file(
-            "%s.native/%d_%s.o" % (ctx.label.name, index, basename),
+            "%s.native/%s.o" % (ctx.label.name, source.path[:-2]),
         )
         args = ctx.actions.args()
         args.add("-c")

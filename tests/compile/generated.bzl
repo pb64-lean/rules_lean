@@ -1,0 +1,48 @@
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("//lean:providers.bzl", "LeanGeneratedSourceInfo")
+
+def _generated_sources_impl(ctx):
+    leaf = ctx.actions.declare_file("Generated/Leaf.lean")
+    left = ctx.actions.declare_file("Generated/Left.lean")
+    right = ctx.actions.declare_file("Generated/Right.lean")
+    root = ctx.actions.declare_file("Generated/Root.lean")
+    legacy = ctx.actions.declare_file("Generated/Legacy.lean")
+    metadata = ctx.actions.declare_file("generated.txt")
+    ctx.actions.write(leaf, "module\npublic def generatedLeaf : Nat := 3\n")
+    ctx.actions.write(left, "module\npublic import Generated.Leaf\npublic def generatedLeft : Nat := generatedLeaf + 4\n")
+    ctx.actions.write(right, "module\npublic import Generated.Leaf\npublic def generatedRight : Nat := generatedLeaf + 5\n")
+    ctx.actions.write(root, "module\npublic import Generated.Left\npublic import Generated.Right\npublic def generatedRoot : Nat := generatedLeft + generatedRight\n")
+    ctx.actions.write(legacy, "import Generated.Root\ndef generatedValue : Nat := generatedRoot + 1\n")
+    ctx.actions.write(metadata, "generated modules\n")
+    sources = depset([legacy, root, right, left, leaf])
+    return [
+        DefaultInfo(files = depset([metadata], transitive = [sources])),
+        LeanGeneratedSourceInfo(
+            lean_srcs = sources,
+            module_deps = {
+                leaf: [],
+                left: [leaf],
+                right: [leaf],
+                root: [left, right],
+                legacy: [root],
+            },
+        ),
+        OutputGroupInfo(lean_srcs = sources),
+    ]
+
+generated_sources = rule(implementation = _generated_sources_impl)
+
+def _generated_actions_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "LeanCompile"]
+    asserts.equals(env, 5, len(actions))
+    for action in actions:
+        outputs = [file.basename for file in action.outputs.to_list()]
+        if "Left.olean" in outputs or "Right.olean" in outputs:
+            inputs = [file.basename for file in action.inputs.to_list()]
+            asserts.true(env, "Leaf.olean" in inputs)
+            asserts.false(env, "Left.olean" in inputs)
+            asserts.false(env, "Right.olean" in inputs)
+    return analysistest.end(env)
+
+generated_actions_test = analysistest.make(_generated_actions_test_impl)

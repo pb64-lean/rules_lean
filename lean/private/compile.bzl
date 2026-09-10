@@ -8,7 +8,7 @@ lean_binary, and other rules.
 load("@rules_cc//cc:action_names.bzl", "CPP_LINK_STATIC_LIBRARY_ACTION_NAME")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load("//lean:providers.bzl", "LeanInfo", "LeanLibraryInfo", "merge_lean_info")
+load("//lean:providers.bzl", "LeanGeneratedSourceInfo", "LeanInfo", "LeanLibraryInfo", "merge_lean_info")
 
 def _get_lean_toolchain(ctx):
     """Get the Lean toolchain from the context."""
@@ -219,6 +219,7 @@ def _compile_modules_action(
         toolchain,
         modules,
         deps_info,
+        output_dir,
         root_path,
         emit_c,
         extra_args,
@@ -359,7 +360,7 @@ done < "$TMP/manifest"
     # helper with a host-specific shebang. Keep the action command short and
     # source a declared, non-executable driver through the configured shell so
     # Nix sandboxes and other non-FHS execution environments remain supported.
-    driver = ctx.actions.declare_file(ctx.label.name + ".compile-driver.sh")
+    driver = ctx.actions.declare_file(output_dir[:-4] + ".compile-driver.sh")
     ctx.actions.write(
         output = driver,
         content = command,
@@ -412,11 +413,11 @@ def _compile_c_to_object(ctx, toolchain, module, output_dir, lean_path):
     )
     return o_file
 
-def compile_lean_sources(
+def _compile_lean_sources(
         ctx,
         toolchain,
         srcs,
-        deps,
+        deps_info,
         output_dir,
         emit_c = True,
         extra_inputs = [],
@@ -428,16 +429,13 @@ def compile_lean_sources(
         ctx: The rule context
         toolchain: LeanToolchainInfo
         srcs: List of source Files
-        deps: List of dependency targets
+        deps_info: Merged Lean dependency information
         output_dir: Output directory path
         emit_c: Whether to emit C code
 
     Returns:
         struct with lists of outputs and LeanInfo provider
     """
-    # Merge dependency info
-    deps_info = merge_lean_info(deps)
-
     oleans = []
     ileans = []
     sources = []
@@ -486,7 +484,7 @@ def compile_lean_sources(
         module_names.append(module_name)
 
     if modules:
-        _compile_modules_action(ctx, toolchain, modules, deps_info, root_path, emit_c, [], extra_inputs, extra_tools, compile_env)
+        _compile_modules_action(ctx, toolchain, modules, deps_info, output_dir, root_path, emit_c, [], extra_inputs, extra_tools, compile_env)
 
     lean_path = _lean_path_string(toolchain, deps_info, root_path)
     module_data = []
@@ -551,6 +549,80 @@ def compile_lean_sources(
         module_names = module_names,
         lean_info = lean_info,
     )
+
+def _merge_compilations(results):
+    outputs = {
+        field: [value for result in results for value in getattr(result, field)]
+        for field in ["oleans", "ileans", "sources", "c_files", "o_files", "module_names"]
+    }
+    dependencies = merge_lean_info([], [result.lean_info for result in results])
+    info = LeanInfo(
+        olean_files = depset(outputs["oleans"]),
+        ilean_files = depset(outputs["ileans"]),
+        source_files = depset(outputs["sources"]),
+        c_files = depset(outputs["c_files"]),
+        o_files = depset(outputs["o_files"]),
+        module_names = outputs["module_names"],
+        transitive_oleans = dependencies.transitive_oleans,
+        transitive_ileans = dependencies.transitive_ileans,
+        transitive_sources = dependencies.transitive_sources,
+        transitive_module_data = dependencies.transitive_module_data,
+        transitive_c_files = dependencies.transitive_c_files,
+        transitive_o_files = dependencies.transitive_o_files,
+        lean_path_entries = dependencies.lean_path_entries,
+        transitive_import_dirs = dependencies.transitive_import_dirs,
+    )
+    return struct(lean_info = info, **outputs)
+
+def compile_lean_sources(
+        ctx,
+        toolchain,
+        srcs,
+        deps,
+        output_dir,
+        emit_c = True,
+        extra_inputs = [],
+        extra_tools = [],
+        compile_env = {}):
+    deps_info = merge_lean_info(deps)
+    generated = None
+    if len(ctx.attr.srcs) == 1 and LeanGeneratedSourceInfo in ctx.attr.srcs[0]:
+        generated = ctx.attr.srcs[0][LeanGeneratedSourceInfo]
+        srcs = generated.lean_srcs.to_list()
+    module_deps = getattr(generated, "module_deps", None) if generated else None
+    if module_deps == None:
+        return _compile_lean_sources(ctx, toolchain, srcs, deps_info, output_dir, emit_c, extra_inputs, extra_tools, compile_env)
+
+    remaining = {src: True for src in srcs}
+    if len(module_deps) != len(remaining) or any([src not in module_deps for src in remaining]):
+        fail("generated module_deps must describe every generated Lean source")
+    for imported in module_deps.values():
+        if any([src not in remaining for src in imported]):
+            fail("generated module_deps refers to a source outside lean_srcs")
+
+    compiled = {}
+    package_prefix = ctx.label.package + "/" if ctx.label.package else ""
+    for _ in range(len(srcs)):
+        ready = [src for src in remaining if all([dep in compiled for dep in module_deps[src]])]
+        if not ready:
+            fail("generated Lean modules contain an import cycle: %s" % [src.short_path for src in remaining])
+        for src in ready:
+            module = _module_name_from_path(_package_relative_path(src, package_prefix))
+            compiled[src] = _compile_lean_sources(
+                ctx,
+                toolchain,
+                [src],
+                merge_lean_info([], [deps_info] + [compiled[dep].lean_info for dep in module_deps[src]]),
+                ctx.label.name + ".modules/" + module + ".lib",
+                emit_c,
+                extra_inputs,
+                extra_tools,
+                compile_env,
+            )
+            remaining.pop(src)
+        if not remaining:
+            break
+    return _merge_compilations([compiled[src] for src in srcs])
 
 def create_static_library(
         ctx,
