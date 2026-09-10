@@ -1,5 +1,5 @@
 module
 
-public import Modules.First
+public import Modules.Dependency
 
-public def secondValue : Nat := firstValue + leafValue
+public def secondValue : Nat := dependencyValue + leafValue

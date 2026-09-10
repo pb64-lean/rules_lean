@@ -1,3 +1,3 @@
-import Modules.Second
+import Modules.First
 
-def legacyValue : Nat := secondValue + 1
+def legacyValue : Nat := firstValue + 1

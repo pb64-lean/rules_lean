@@ -319,7 +319,7 @@ done < "$TMP/manifest"
 while IFS="$TAB" read -r mod origsrc srccopy olean ilean cfile; do
   [ -n "$mod" ] || continue
   printf '%s %s\n' "$mod" "$mod" >> "$TMP/edges"
-  sed -nE 's/^[[:space:]]*((public|private|meta)[[:space:]]+)*import[[:space:]]+([A-Za-z0-9_.]+).*/\3/p' "$srccopy" | while IFS= read -r imp; do
+  sed -nE 's/^[[:space:]]*((public|private|meta)[[:space:]]+)*import[[:space:]]+(all[[:space:]]+)?([A-Za-z0-9_.]+).*/\4/p' "$srccopy" | while IFS= read -r imp; do
     if grep -qxF "$imp" "$TMP/modset"; then
       printf '%s %s\n' "$imp" "$mod" >> "$TMP/edges"
     fi

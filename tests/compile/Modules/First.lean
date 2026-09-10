@@ -1,5 +1,5 @@
 module
 
-public import Modules.Dependency
+import all Modules.Second
 
-public def firstValue : Nat := dependencyValue + 2
+public def firstValue : Nat := secondValue + 2
