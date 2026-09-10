@@ -319,8 +319,9 @@ lean_prebuilt_lake_library(
 
 Every `import_roots` file is a marker: its parent directory becomes one
 `LEAN_PATH` root, and cache files under that parent are staged with their
-relative paths intact. At least one marker is required. The registered Lean
-toolchain must match `expected_lean_version` (with an optional leading `v`
+relative paths intact, including `.ir.sig` signatures required to load module IR.
+At least one marker is required. The registered Lean toolchain must match
+`expected_lean_version` (with an optional leading `v`
 ignored). Generated Lean C selected by `native_srcs` is compiled and archived
 only when a consumer requests the native `CcInfo` closure or the `native`
 output group; import-only default builds do not realize those outputs. Optional

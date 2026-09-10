@@ -72,7 +72,7 @@ def _stage_import_roots(ctx):
         members = [
             file
             for file in root_files
-            if any([file.path.endswith(suffix) for suffix in [".olean", ".olean.private", ".olean.server", ".ir", ".ilean"]])
+            if any([file.path.endswith(suffix) for suffix in [".olean", ".olean.private", ".olean.server", ".ir", ".ir.sig", ".ilean"]])
         ]
         oleans = [file for file in members if file.path.endswith(".olean")]
         if not oleans:
