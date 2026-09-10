@@ -132,6 +132,9 @@ if [ "$#" -gt 0 ]; then cp -f "$@" "$OUT/$directory/"; fi
             mnemonic = "LeanPrebuiltImports",
             progress_message = "Staging prebuilt Lean imports for %s" % ctx.label,
             use_default_shell_env = True,
+            # The inputs are already materialized; copying them locally is cheaper
+            # than transferring another complete library through the remote cache.
+            execution_requirements = {"no-remote-cache": "1"},
         )
         import_dirs.append(staged)
 
