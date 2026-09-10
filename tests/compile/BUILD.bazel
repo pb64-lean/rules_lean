@@ -1,0 +1,20 @@
+load("//lean:defs.bzl", "lean_library", "lean_test")
+
+lean_library(
+    name = "legacy",
+    testonly = True,
+    srcs = ["Legacy.lean"],
+    strip_module_prefix = "tests/compile",
+    deps = ["//tests/compile/Modules:ordered"],
+)
+
+lean_test(
+    name = "imports_test",
+    size = "small",
+    srcs = ["Main.lean"],
+    strip_module_prefix = "tests/compile",
+    deps = [
+        ":legacy",
+        "//tests/compile/Modules:leaf",
+    ],
+)

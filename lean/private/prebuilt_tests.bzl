@@ -8,9 +8,13 @@ load("//lean:providers.bzl", "LeanInfo")
 def _prebuilt_cache_fixture_impl(ctx):
     olean = ctx.actions.declare_file(ctx.label.name + ".cache/lean/Fixture.olean")
     sidecar = ctx.actions.declare_file(ctx.label.name + ".cache/lean/Fixture.olean.private")
+    trace = ctx.actions.declare_file(ctx.label.name + ".cache/lean/Fixture.trace")
+    hash_file = ctx.actions.declare_file(ctx.label.name + ".cache/lean/Fixture.olean.hash")
     ctx.actions.write(olean, "analysis fixture\n")
     ctx.actions.write(sidecar, "analysis fixture\n")
-    return [DefaultInfo(files = depset([olean, sidecar]))]
+    ctx.actions.write(trace, "Lake metadata\n")
+    ctx.actions.write(hash_file, "Lake metadata\n")
+    return [DefaultInfo(files = depset([olean, sidecar, trace, hash_file]))]
 
 _prebuilt_cache_fixture = rule(implementation = _prebuilt_cache_fixture_impl)
 
@@ -76,6 +80,12 @@ def _prebuilt_provider_test_impl(ctx):
     asserts.equals(env, 0, len(lean_info.transitive_oleans.to_list()))
     asserts.equals(env, ["Fixture.c"], [file.basename for file in lean_info.c_files.to_list()])
     asserts.equals(env, 1, len(_actions_with_mnemonic(env, "LeanPrebuiltImports")))
+    for action in _actions_with_mnemonic(env, "LeanPrebuiltImports"):
+        basenames = [file.basename for file in action.inputs.to_list()]
+        asserts.true(env, "Fixture.olean" in basenames)
+        asserts.true(env, "Fixture.olean.private" in basenames)
+        asserts.false(env, "Fixture.trace" in basenames)
+        asserts.false(env, "Fixture.olean.hash" in basenames)
     asserts.equals(env, 1, len(_actions_with_mnemonic(env, "LeanPrebuiltCCompile")))
     asserts.equals(env, 1, len(_actions_with_mnemonic(env, "CppArchive")))
 

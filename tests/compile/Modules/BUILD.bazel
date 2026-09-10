@@ -1,0 +1,29 @@
+load("//lean:defs.bzl", "lean_library")
+
+package(default_visibility = ["//tests/compile:__pkg__"])
+
+lean_library(
+    name = "leaf",
+    testonly = True,
+    srcs = ["Leaf.lean"],
+    strip_module_prefix = "tests/compile",
+)
+
+lean_library(
+    name = "dependency",
+    testonly = True,
+    srcs = ["Dependency.lean"],
+    strip_module_prefix = "tests/compile",
+    deps = [":leaf"],
+)
+
+lean_library(
+    name = "ordered",
+    testonly = True,
+    srcs = [
+        "Second.lean",
+        "First.lean",
+    ],
+    strip_module_prefix = "tests/compile",
+    deps = [":dependency"],
+)

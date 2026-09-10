@@ -66,9 +66,14 @@ def _stage_import_roots(ctx):
 
     for index, root_path in enumerate(root_paths):
         prefix = root_path + "/" if root_path else ""
-        members = [file for file in cache_files if file.path.startswith(prefix)]
-        if not members:
+        root_files = [file for file in cache_files if file.path.startswith(prefix)]
+        if not root_files:
             fail("import root marker parent has no cache artifacts: %s" % root_path)
+        members = [
+            file
+            for file in root_files
+            if any([file.path.endswith(suffix) for suffix in [".olean", ".olean.private", ".olean.server", ".ir", ".ilean"]])
+        ]
         oleans = [file for file in members if file.path.endswith(".olean")]
         if not oleans:
             fail("import root marker parent has no .olean artifacts in srcs: %s" % root_path)
@@ -106,12 +111,21 @@ OUT=$1
 MANIFEST=$2
 TAB="$(printf '\t')"
 mkdir -p "$OUT"
+directory=""
+set --
 while IFS="$TAB" read -r source relative; do
   [ -n "$source" ] || continue
-  destination="$OUT/$relative"
-  mkdir -p "${destination%/*}"
-  cp -f "$source" "$destination"
+  parent="${relative%/*}"
+  [ "$parent" != "$relative" ] || parent="."
+  if [ "$parent" != "$directory" ] || [ "$#" -ge 128 ]; then
+    if [ "$#" -gt 0 ]; then cp -f "$@" "$OUT/$directory/"; fi
+    directory="$parent"
+    mkdir -p "$OUT/$directory"
+    set --
+  fi
+  set -- "$@" "$source"
 done < "$MANIFEST"
+if [ "$#" -gt 0 ]; then cp -f "$@" "$OUT/$directory/"; fi
 ''',
             inputs = depset(direct = [manifest] + members),
             outputs = [staged],

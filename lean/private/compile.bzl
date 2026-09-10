@@ -235,28 +235,33 @@ def _compile_modules_action(
     ordering analysis a build tool like `lake` performs.
 
     Each module's source is copied into the output directory (Lean resolves symlinks
-    and validates paths against --root, so a real file is required), the transitive
-    dependency oleans are staged into the same root, and every module shares one
-    --root (the library output directory).
+    and validates paths against --root, so a real file is required). Dependencies
+    share a symlink tree because Lean searches by top-level namespace, rather than
+    by complete module name, across LEAN_PATH entries.
     """
     lean_path = _lean_path_string(toolchain, deps_info, root_path)
 
-    # Stage cross-target dependency oleans (and their module-system sidecar files:
-    # .ir / .olean.private / .olean.server) into the shared root so imports resolve
-    # and downstream codegen can find each dependency's IR. The sidecars only exist
-    # for sources with a `module` declaration; other sources carry empty placeholders,
-    # which are skipped (-s) so Lean does not try to load an invalid sidecar.
+    # Empty sidecars belong to sources without a `module` declaration. Exclude
+    # them so Lean cannot mistake a placeholder for compiled module data.
+    # Batch links by directory to avoid a subprocess and data copy for each file.
     dep_files = deps_info.transitive_oleans.to_list() + deps_info.transitive_module_data.to_list()
+    dep_dirs = {}
+    for dep_file in dep_files:
+        relative = _lean_output_relative_path(dep_file)
+        directory = relative.rsplit("/", 1)[0] if "/" in relative else ""
+        dep_dirs.setdefault(directory, []).append(dep_file.path)
     dep_olean_setup = "\n".join([
-        # Dependency modules are staged as undeclared files inside the target's
-        # output tree. Bazel may retain them read-only from an earlier action;
-        # -f removes such a destination before copying the current dependency.
-        'if [ -s "{src}" ]; then mkdir -p "$(dirname "{root}/{rel}")"; cp -f "{src}" "{root}/{rel}"; fi'.format(
+        '''mkdir -p "{root}/{directory}"
+set --
+for source in {sources}; do
+  if [ -s "$source" ]; then set -- "$@" "$PWD/$source"; fi
+done
+if [ "$#" -gt 0 ]; then ln -sf "$@" "{root}/{directory}/"; fi'''.format(
             root = root_path,
-            rel = _lean_output_relative_path(dep_file),
-            src = dep_file.path,
+            directory = directory,
+            sources = " ".join(['"%s"' % source for source in sources]),
         )
-        for dep_file in dep_files
+        for directory, sources in dep_dirs.items()
     ])
 
     extra_input_setup = "\n".join([
@@ -301,7 +306,7 @@ cat > "$TMP/manifest" <<'__LEAN_MANIFEST__'
 {manifest}
 __LEAN_MANIFEST__
 cut -f1 "$TMP/manifest" > "$TMP/modset"
-# Copy each source into place and record its output paths keyed by module name.
+# Copy each source into place and index its output paths by module name.
 while IFS="$TAB" read -r mod origsrc srccopy olean ilean cfile; do
   [ -n "$mod" ] || continue
   mkdir -p "$(dirname "$srccopy")"
@@ -375,7 +380,7 @@ done < "$TMP/manifest"
         tools = [toolchain.lean] + extra_tools,
         env = compile_env,
         # The driver uses standard shell utilities (cat, cp, cut, dirname,
-        # grep, mkdir, mktemp, rm, sed, and tsort). Allow callers to provide a
+        # grep, ln, mkdir, mktemp, rm, sed, and tsort). Allow callers to provide a
         # hermetic tool path while retaining target-specific variables.
         use_default_shell_env = True,
         mnemonic = "LeanCompile",
