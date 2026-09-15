@@ -54,6 +54,8 @@ let
           sha256 = leanUpstreamStdSrcSha256;
         };
 
+        patches = (old.patches or []) ++ [ ./patches/0001-http-duplex.patch ];
+
         postPatch = "substituteInPlace src/CMakeLists.txt --replace-fail 'set(GIT_SHA1 \"\")' 'set(GIT_SHA1 \"${src.rev}\")'\nrm -rf src/lake/examples/git/\n";
 
         nativeBuildInputs =
