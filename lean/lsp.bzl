@@ -43,7 +43,7 @@ def _module_location(artifact, roots):
     return struct(root = matched_root, relative = relative)
 
 def _module_stem(relative):
-    for suffix in [".olean.private", ".olean.server", ".olean", ".ilean", ".lean", ".ir"]:
+    for suffix in [".olean.private", ".olean.server", ".olean", ".ilean", ".lean", ".ir.sig", ".ir"]:
         if relative.endswith(suffix):
             return relative[:-len(suffix)]
     fail("Lean LSP artifact has an unsupported module suffix: %s" % relative)

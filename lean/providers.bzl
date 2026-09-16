@@ -16,7 +16,7 @@ LeanInfo = provider(
         "transitive_oleans": "depset of all transitive .olean files",
         "transitive_ileans": "depset of all transitive .ilean files",
         "transitive_sources": "depset of all transitive normalized .lean source outputs",
-        "transitive_module_data": "depset of transitive module-system sidecar files (.ir, .olean.private, .olean.server) that must travel with the oleans",
+        "transitive_module_data": "depset of transitive module-system sidecar files (.ir, .ir.sig, .olean.private, .olean.server) that must travel with the oleans",
         "transitive_c_files": "depset of all transitive .c files",
         "transitive_o_files": "depset of all transitive .o files",
         "module_names": "list of module names provided by this target",

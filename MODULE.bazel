@@ -23,7 +23,7 @@ lean.nix_toolchain(
     name = "lean4",
     attr = "lean4_upstream_std",
     nix_file = "//:nixpkgs.nix",
-    nix_file_deps = ["//:nixpkgs.json"],
+    nix_file_deps = ["//:nixpkgs.json", "//:patches/0001-http-duplex.patch", "//:patches/0002-http-upgrade.patch", "//:patches/0003-signal-selector.patch"],
 )
 use_repo(lean, "lean4_toolchain")
 register_toolchains("@lean4_toolchain//:all", dev_dependency = True)

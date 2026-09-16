@@ -16,6 +16,7 @@ fi
 # must not reach the server, while real module-system sidecars must survive.
 if find -L "$staged_modules" -type f \( \
     -name 'LspDependency.ir' -o \
+    -name 'LspDependency.ir.sig' -o \
     -name 'LspDependency.olean.private' -o \
     -name 'LspDependency.olean.server' \
   \) -print -quit | grep -q .; then
@@ -23,11 +24,12 @@ if find -L "$staged_modules" -type f \( \
   exit 1
 fi
 for module in LspModuleDependency LspModuleLeaf; do
-  module_sidecar="$staged_modules/${module}.olean.server"
-  if [[ ! -s "$module_sidecar" ]]; then
-    printf '%s\n' "language-server omitted ${module}'s nonempty module sidecar" >&2
-    exit 1
-  fi
+  for suffix in .olean.server .olean.private .ir .ir.sig; do
+    if [[ ! -s "$staged_modules/${module}${suffix}" ]]; then
+      printf '%s\n' "language-server omitted ${module}${suffix}" >&2
+      exit 1
+    fi
+  done
 done
 for module in LspDependency LspModuleDependency LspModuleLeaf; do
   for suffix in .lean .olean .ilean; do

@@ -139,8 +139,8 @@
   "moduleExtensions": {
     "//lean:extensions.bzl%lean": {
       "general": {
-        "bzlTransitiveDigest": "7UKvpXNwEkQm7rCDj+dn1qidNnYKF4A5ONZ2CfbrHWM=",
-        "usagesDigest": "bzA+RCfTOU5PY1QrY8HKpmCNIQX0svr6vGZuWZynRd4=",
+        "bzlTransitiveDigest": "yUE386sf/IF42kbW5L/PrxxyfmPnZ7dLeSJAzaE1+kw=",
+        "usagesDigest": "RlZpJ1UljA+79cvH/9lOiafd13KUy3AAWM+6mxFFY6w=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -150,7 +150,10 @@
             "attributes": {
               "nix_file": "@@//:nixpkgs.nix",
               "nix_file_deps": [
-                "@@//:nixpkgs.json"
+                "@@//:nixpkgs.json",
+                "@@//:patches/0001-http-duplex.patch",
+                "@@//:patches/0002-http-upgrade.patch",
+                "@@//:patches/0003-signal-selector.patch"
               ],
               "attr": "lean4_upstream_std"
             }

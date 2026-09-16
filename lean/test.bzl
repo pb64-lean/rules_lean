@@ -17,6 +17,11 @@ load(":providers.bzl", "LeanInfo")
 def _lean_test_impl(ctx):
     """Implementation of the lean_test rule."""
     result = build_lean_executable(ctx)
+    toolchain = ctx.toolchains["@rules_lean//lean:toolchain_type"].lean_toolchain
+    environment = {}
+    if toolchain.toolchain_root:
+        environment["LEAN_SYSROOT"] = toolchain.toolchain_root
+    environment.update(ctx.attr.env)
     return [
         DefaultInfo(
             files = depset([result.executable]),
@@ -26,7 +31,7 @@ def _lean_test_impl(ctx):
         result.lean_info,
         # Wire the env / env_inherit attributes into the test's runtime environment.
         RunEnvironmentInfo(
-            environment = ctx.attr.env,
+            environment = environment,
             inherited_environment = ctx.attr.env_inherit,
         ),
     ]

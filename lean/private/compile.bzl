@@ -23,12 +23,49 @@ def _module_name_from_path(path):
     Returns:
         The module name (e.g., "Foo.Bar.Baz")
     """
-    # Remove .lean extension
     if path.endswith(".lean"):
         path = path[:-5]
+    # Always escape physical components: this handles keywords, punctuation,
+    # Unicode and literal dots without duplicating Lean's evolving token table.
+    return ".".join(["«" + part + "»" for part in path.split("/")])
 
-    # Convert path separators to dots
-    return path.replace("/", ".")
+def module_name_to_path(name):
+    """Convert a displayed Lean module name to its literal module-relative path."""
+    # Split at namespace dots only. A quoted name component can contain literal
+    # dots and spaces; the closing guillemet cannot occur inside a Lean escape.
+    parts = []
+    current = ""
+    quoted = False
+    closed = False
+    skip_until = 0
+    for index in range(len(name)):
+        if index < skip_until:
+            continue
+        if not quoted and name[index:index + len("«")] == "«":
+            if current or closed:
+                fail("invalid quoted Lean module name: " + name)
+            quoted = True
+            skip_until = index + len("«")
+        elif quoted and name[index:index + len("»")] == "»":
+            quoted = False
+            closed = True
+            skip_until = index + len("»")
+        elif not quoted and name[index] == ".":
+            if not current:
+                fail("empty Lean module name component: " + name)
+            parts.append(current)
+            current = ""
+            closed = False
+        else:
+            if closed:
+                fail("invalid quoted Lean module name: " + name)
+            current += name[index]
+    if quoted or not current:
+        fail("invalid Lean module name: " + name)
+    parts.append(current)
+    return "/".join(parts)
+
+module_name_from_path = _module_name_from_path
 
 def _strip_path_prefix(path, prefix):
     """Strip a slash-separated prefix from a path."""
@@ -273,18 +310,18 @@ if [ "$#" -gt 0 ]; then ln -sf "$@" "{root}/{directory}/"; fi'''.format(
         for extra in extra_inputs
     ])
 
-    # One tab-separated manifest row per module: name, source, copied source, olean,
+    # One tab-separated manifest row per module: numeric ID, source, copied source, olean,
     # ilean, c file (empty when C is not emitted).
     manifest = "\n".join([
         "\t".join([
-            m.name,
+            str(index),
             m.src.path,
             m.src_copy.path,
             m.olean.path,
             m.ilean.path,
             m.c_file.path if m.c_file else "",
         ])
-        for m in modules
+        for index, m in enumerate(modules)
     ])
 
     extra = " ".join(extra_args) if extra_args else ""
@@ -306,37 +343,44 @@ TAB="$(printf '\t')"
 cat > "$TMP/manifest" <<'__LEAN_MANIFEST__'
 {manifest}
 __LEAN_MANIFEST__
-cut -f1 "$TMP/manifest" > "$TMP/modset"
-# Copy each source into place and index its output paths by module name.
+# Numeric IDs keep tsort independent of Unicode and quoted identifier spelling.
+# Empty placeholders only let Lean resolve top-level module paths during --deps;
+# no modules are loaded by --deps, and all placeholders are removed before compilation.
 while IFS="$TAB" read -r mod origsrc srccopy olean ilean cfile; do
   [ -n "$mod" ] || continue
   mkdir -p "$(dirname "$srccopy")"
   cp -f "$origsrc" "$srccopy"
+  : > "$olean"
   printf '%s\t%s\t%s\t%s\n' "$srccopy" "$olean" "$ilean" "$cfile" > "$TMP/m.$mod"
 done < "$TMP/manifest"
-# Build "<dep> <module>" edges for tsort from intra-target imports.
+# Use the selected compiler's actual header parser, including comments, Unicode,
+# quoted identifiers and import modifiers, instead of a second Lean tokenizer.
 : > "$TMP/edges"
 while IFS="$TAB" read -r mod origsrc srccopy olean ilean cfile; do
   [ -n "$mod" ] || continue
   printf '%s %s\n' "$mod" "$mod" >> "$TMP/edges"
-  sed -nE 's/^[[:space:]]*((public|private|meta)[[:space:]]+)*import[[:space:]]+(all[[:space:]]+)?([A-Za-z0-9_.]+).*/\4/p' "$srccopy" | while IFS= read -r imp; do
-    if grep -qxF "$imp" "$TMP/modset"; then
-      printf '%s %s\n' "$imp" "$mod" >> "$TMP/edges"
-    fi
-  done
+  "$LEAN" --deps "$srccopy" > "$TMP/deps.$mod"
+  while IFS= read -r dependency; do
+    imported=$(grep -F "$TAB$dependency$TAB" "$TMP/manifest" | cut -f1 || true)
+    if [ -n "$imported" ]; then printf '%s %s\n' "$imported" "$mod" >> "$TMP/edges"; fi
+  done < "$TMP/deps.$mod"
+done < "$TMP/manifest"
+while IFS="$TAB" read -r mod origsrc srccopy olean ilean cfile; do
+  [ -n "$mod" ] || continue
+  rm -f "$olean"
 done < "$TMP/manifest"
 # Compile in dependency order.
 for mod in $(tsort "$TMP/edges"); do
   IFS="$TAB" read -r srccopy olean ilean cfile < "$TMP/m.$mod"
   {compile_cmd}
 done
-# Sources with a `module` declaration write .ir / .olean.private / .olean.server
+# Sources with a `module` declaration write .ir / .ir.sig / .olean.private / .olean.server
 # next to the olean. Create empty placeholders for other sources only after all
 # modules have compiled so Lean never imports an invalid same-target sidecar while
 # compiling dependent modules.
 while IFS="$TAB" read -r mod origsrc srccopy olean ilean cfile; do
   [ -n "$mod" ] || continue
-  for sidecar in "$olean.private" "$olean.server" "${{olean%.olean}}.ir"; do
+  for sidecar in "$olean.private" "$olean.server" "${{olean%.olean}}.ir" "${{olean%.olean}}.ir.sig"; do
     [ -e "$sidecar" ] || : > "$sidecar"
   done
 done < "$TMP/manifest"
@@ -352,7 +396,7 @@ done < "$TMP/manifest"
 
     outputs = []
     for m in modules:
-        outputs.extend([m.src_copy, m.olean, m.ilean, m.olean_private, m.olean_server, m.ir_file])
+        outputs.extend([m.src_copy, m.olean, m.ilean, m.olean_private, m.olean_server, m.ir_file, m.ir_signature])
         if m.c_file:
             outputs.append(m.c_file)
 
@@ -391,7 +435,7 @@ done < "$TMP/manifest"
 def _compile_c_to_object(ctx, toolchain, module, output_dir, lean_path):
     """Compile a module's extracted C file to a native object file."""
     o_file = ctx.actions.declare_file(
-        output_dir + "/ir/" + module.name.replace(".", "/") + ".o"
+        output_dir + "/ir/" + module.subpath + ".o"
     )
 
     cc_args = ctx.actions.args()
@@ -463,7 +507,7 @@ def _compile_lean_sources(
         src_path = _package_relative_path(src, package_prefix)
         module_path = module_package + "/" + src_path if module_package else src_path
         module_name = _module_name_from_path(module_path)
-        module_subpath = module_name.replace(".", "/")
+        module_subpath = module_path[:-5]
 
         c_file = None
         if emit_c:
@@ -471,6 +515,7 @@ def _compile_lean_sources(
 
         modules.append(struct(
             name = module_name,
+            subpath = module_subpath,
             src = src,
             src_copy = ctx.actions.declare_file(output_dir + "/" + module_subpath + ".lean"),
             olean = ctx.actions.declare_file(output_dir + "/" + module_subpath + ".olean"),
@@ -479,6 +524,7 @@ def _compile_lean_sources(
             olean_private = ctx.actions.declare_file(output_dir + "/" + module_subpath + ".olean.private"),
             olean_server = ctx.actions.declare_file(output_dir + "/" + module_subpath + ".olean.server"),
             ir_file = ctx.actions.declare_file(output_dir + "/" + module_subpath + ".ir"),
+            ir_signature = ctx.actions.declare_file(output_dir + "/" + module_subpath + ".ir.sig"),
             c_file = c_file,
         ))
         module_names.append(module_name)
@@ -492,7 +538,7 @@ def _compile_lean_sources(
         sources.append(m.src_copy)
         oleans.append(m.olean)
         ileans.append(m.ilean)
-        module_data.extend([m.olean_private, m.olean_server, m.ir_file])
+        module_data.extend([m.olean_private, m.olean_server, m.ir_file, m.ir_signature])
         if m.c_file:
             c_files.append(m.c_file)
             o_files.append(_compile_c_to_object(ctx, toolchain, m, output_dir, lean_path))

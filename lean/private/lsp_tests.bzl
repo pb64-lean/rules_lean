@@ -15,10 +15,12 @@ _EXPECTED_SUFFIXES = [
 _UNEXPECTED_RAW_SUFFIXES = [
     "lsp_smoke_dependency.lib/LspDependency.lean",
     "lsp_smoke_dependency.lib/LspDependency.ir",
+    "lsp_smoke_dependency.lib/LspDependency.ir.sig",
     "lsp_smoke_dependency.lib/LspDependency.olean.private",
     "lsp_smoke_dependency.lib/LspDependency.olean.server",
     "lsp_smoke_module_dependency.lib/LspModuleDependency.lean",
     "lsp_smoke_module_dependency.lib/LspModuleDependency.ir",
+    "lsp_smoke_module_dependency.lib/LspModuleDependency.ir.sig",
     "lsp_smoke_module_dependency.lib/LspModuleDependency.olean.private",
     "lsp_smoke_module_dependency.lib/LspModuleDependency.olean.server",
 ]

@@ -265,6 +265,7 @@ def _artifact_problem(repository_ctx, module_roots, import_dirs, environment):
             required = [
                 import_dir + "/" + relative + ".ilean",
                 import_dir + "/" + relative + ".ir",
+                import_dir + "/" + relative + ".ir.sig",
                 import_dir + "/" + relative + ".olean.private",
                 import_dir + "/" + relative + ".olean.server",
             ]

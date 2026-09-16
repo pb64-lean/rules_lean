@@ -1,4 +1,4 @@
-load("//lean:defs.bzl", "lean_library", "lean_test")
+load("//lean:defs.bzl", "lean_assurance_test", "lean_library", "lean_test")
 load(":generated.bzl", "generated_actions_test", "generated_sources")
 
 lean_library(
@@ -44,4 +44,35 @@ lean_test(
     srcs = ["GeneratedTest.lean"],
     strip_module_prefix = "tests/compile",
     deps = [":generated"],
+)
+
+lean_library(
+    name = "unicode_ordered",
+    srcs = ["Unicode/Main.lean", "Unicode/有 空格.lean", "Unicode/數值.lean", "Unicode/帶.點.lean", "Unicode/if.lean", "Unicode/3flag.lean"],
+    strip_module_prefix = "tests/compile",
+)
+
+lean_test(
+    name = "unicode_imports_test",
+    size = "small",
+    srcs = ["UnicodeTest.lean"],
+    strip_module_prefix = "tests/compile",
+    deps = [":unicode_ordered"],
+)
+
+lean_assurance_test(
+    name = "unicode_assurance_test",
+    size = "small",
+    deps = [":unicode_ordered"],
+    policy_mode = "exact",
+    principal_theorems = [],
+    principal_theorem_types = {},
+    allowed_axioms = [],
+    module_prefixes = [],
+    expected_unsafe_constants = [],
+    expected_partial_definitions = [],
+    expected_opaque_constants = [],
+    expected_implemented_by = {},
+    expected_extern_declarations = {},
+    expected_native_targets = [],
 )

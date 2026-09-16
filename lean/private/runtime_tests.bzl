@@ -1,6 +1,7 @@
 """Focused analysis tests for Lean runtime link selection."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//lean:test.bzl", "lean_test")
 load(
     "//lean:repositories.bzl",
     "lean_stdlib_source_path",
@@ -260,6 +261,26 @@ def _repository_template_test_impl(ctx):
 
 _repository_template_test = unittest.make(_repository_template_test_impl)
 
+def _test_environment_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    runtime = target[RunEnvironmentInfo]
+    asserts.equals(env, ctx.attr.expected_root, runtime.environment.get("LEAN_SYSROOT"))
+    asserts.equals(env, "kept", runtime.environment.get("CUSTOM_VALUE"))
+    asserts.equals(env, ctx.attr.expected_inherited, runtime.inherited_environment)
+    return analysistest.end(env)
+
+_test_environment_test = analysistest.make(
+    _test_environment_test_impl,
+    attrs = {
+        "expected_root": attr.string(mandatory = True),
+        "expected_inherited": attr.string_list(),
+    },
+    config_settings = {
+        "//command_line_option:extra_toolchains": ["//lean:runtime_link_test_toolchain"],
+    },
+)
+
 def runtime_link_test_suite(name):
     probe = name + "_probe"
     missing_probe = name + "_missing_probe"
@@ -308,6 +329,26 @@ def runtime_link_test_suite(name):
         size = "small",
         target_under_test = ":runtime_link_cc_consumer",
     )
+    for suffix, root, environment, inherited in [
+        ("default", "/opt/lean-runtime-test", {"CUSTOM_VALUE": "kept"}, []),
+        ("override", "/custom/lean", {"LEAN_SYSROOT": "/custom/lean", "CUSTOM_VALUE": "kept"}, ["LEAN_SYSROOT"]),
+    ]:
+        target = name + "_environment_" + suffix + "_fixture"
+        lean_test(
+            name = target,
+            srcs = ["private/testdata/PortableRuntimeSmoke.lean"],
+            deps = [":runtime_link_leaf_a"],
+            env = environment,
+            env_inherit = inherited,
+            tags = ["manual"],
+        )
+        _test_environment_test(
+            name = name + "_environment_" + suffix + "_test",
+            size = "small",
+            target_under_test = ":" + target,
+            expected_root = root,
+            expected_inherited = inherited,
+        )
     native.test_suite(
         name = name,
         tests = [
@@ -318,5 +359,7 @@ def runtime_link_test_suite(name):
             name + "_archive_tool_test",
             name + "_branched_shared_cc_test",
             name + "_branched_static_cc_test",
+            name + "_environment_default_test",
+            name + "_environment_override_test",
         ],
     )
