@@ -32,17 +32,27 @@ def _generated_sources_impl(ctx):
 
 generated_sources = rule(implementation = _generated_sources_impl)
 
+def _has_shared_runtime(action):
+    return any([file.basename.startswith("libleanshared.") for file in action.inputs.to_list()])
+
 def _generated_actions_test_impl(ctx):
     env = analysistest.begin(ctx)
     actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "LeanCompile"]
     asserts.equals(env, 5, len(actions))
     for action in actions:
         outputs = [file.basename for file in action.outputs.to_list()]
+
+        # The launcher alone does not identify the Lean release.
+        asserts.true(env, _has_shared_runtime(action))
         if "Left.olean" in outputs or "Right.olean" in outputs:
             inputs = [file.basename for file in action.inputs.to_list()]
             asserts.true(env, "Leaf.olean" in inputs)
             asserts.false(env, "Left.olean" in inputs)
             asserts.false(env, "Right.olean" in inputs)
+    native = [action for action in analysistest.target_actions(env) if action.mnemonic == "LeancCompile"]
+    asserts.equals(env, 5, len(native))
+    for action in native:
+        asserts.true(env, _has_shared_runtime(action))
     return analysistest.end(env)
 
 generated_actions_test = analysistest.make(_generated_actions_test_impl)

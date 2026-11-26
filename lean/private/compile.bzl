@@ -225,6 +225,22 @@ def lean_runtime_cc_info(toolchain, static_runtime = False):
         return toolchain.static_runtime_cc_info
     return toolchain.shared_runtime_cc_info
 
+def _compiler_files(toolchain, driver):
+    """Files that identify the compiler behind a toolchain driver.
+
+    `bin/lean` and `bin/leanc` are small launchers that can be byte-identical
+    across Lean releases; the compiler itself lives in the shared runtime
+    library. Declaring that library on every compile action keeps Bazel from
+    reusing `.olean` and `.c` outputs produced by a different Lean after the
+    toolchain is replaced. The standard library's `.olean` files are read from
+    the toolchain root without being declared, so a toolchain that changes
+    only those files, with an identical runtime library, is not detected.
+    """
+    files = [driver]
+    if toolchain.libleanshared:
+        files.append(toolchain.libleanshared)
+    return files
+
 def _lean_path_string(toolchain, deps_info, output_dir):
     """Construct the LEAN_PATH environment variable value.
 
@@ -422,7 +438,7 @@ done < "$TMP/manifest"
             ],
         ),
         outputs = outputs,
-        tools = [toolchain.lean] + extra_tools,
+        tools = _compiler_files(toolchain, toolchain.lean) + extra_tools,
         env = compile_env,
         # The driver uses standard shell utilities (cat, cp, cut, dirname,
         # grep, ln, mkdir, mktemp, rm, sed, and tsort). Allow callers to provide a
@@ -458,6 +474,7 @@ def _compile_c_to_object(ctx, toolchain, module, output_dir, lean_path):
         executable = toolchain.leanc,
         arguments = [cc_args],
         inputs = [module.c_file],
+        tools = _compiler_files(toolchain, toolchain.leanc),
         outputs = [o_file],
         env = cc_env,
         mnemonic = "LeancCompile",
