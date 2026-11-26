@@ -16,6 +16,7 @@ LeanInfo = provider(
         "transitive_oleans": "depset of all transitive .olean files",
         "transitive_ileans": "depset of all transitive .ilean files",
         "transitive_sources": "depset of all transitive normalized .lean source outputs",
+        "transitive_source_origins": "depset of structs pairing normalized source and original File objects for editor navigation",
         "transitive_module_data": "depset of transitive module-system sidecar files (.ir, .ir.sig, .olean.private, .olean.server) that must travel with the oleans",
         "transitive_c_files": "depset of all transitive .c files",
         "transitive_o_files": "depset of all transitive .o files",
@@ -98,6 +99,7 @@ def _merge_lean_info(deps, infos = []):
     transitive_oleans = []
     transitive_ileans = []
     transitive_sources = []
+    transitive_source_origins = []
     transitive_module_data = []
     transitive_c_files = []
     transitive_o_files = []
@@ -112,6 +114,8 @@ def _merge_lean_info(deps, infos = []):
             transitive_ileans.append(info.ilean_files)
         if hasattr(info, "transitive_sources") and info.transitive_sources != None:
             transitive_sources.append(info.transitive_sources)
+        if hasattr(info, "transitive_source_origins") and info.transitive_source_origins != None:
+            transitive_source_origins.append(info.transitive_source_origins)
         transitive_module_data.append(info.transitive_module_data)
         transitive_c_files.append(info.transitive_c_files)
         transitive_o_files.append(info.transitive_o_files)
@@ -122,6 +126,7 @@ def _merge_lean_info(deps, infos = []):
         transitive_oleans = depset(transitive = transitive_oleans),
         transitive_ileans = depset(transitive = transitive_ileans),
         transitive_sources = depset(transitive = transitive_sources),
+        transitive_source_origins = depset(transitive = transitive_source_origins),
         transitive_module_data = depset(transitive = transitive_module_data),
         transitive_c_files = depset(transitive = transitive_c_files),
         transitive_o_files = depset(transitive = transitive_o_files),

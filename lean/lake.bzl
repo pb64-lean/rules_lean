@@ -197,6 +197,7 @@ def _lean_lake_library_impl(ctx):
         transitive_oleans = depset(),
         transitive_ileans = depset(),
         transitive_sources = depset(),
+        transitive_source_origins = depset(),
         transitive_module_data = depset(),
         transitive_c_files = depset(),
         transitive_o_files = depset(),

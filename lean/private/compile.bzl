@@ -570,6 +570,10 @@ def _compile_lean_sources(
             direct = sources,
             transitive = [deps_info.transitive_sources],
         ),
+        transitive_source_origins = depset(
+            direct = [struct(source = m.src_copy, original = m.src) for m in modules],
+            transitive = [deps_info.transitive_source_origins],
+        ),
         transitive_module_data = depset(
             direct = module_data,
             transitive = [deps_info.transitive_module_data],
@@ -620,6 +624,7 @@ def _merge_compilations(results):
         transitive_oleans = dependencies.transitive_oleans,
         transitive_ileans = dependencies.transitive_ileans,
         transitive_sources = dependencies.transitive_sources,
+        transitive_source_origins = dependencies.transitive_source_origins,
         transitive_module_data = dependencies.transitive_module_data,
         transitive_c_files = dependencies.transitive_c_files,
         transitive_o_files = dependencies.transitive_o_files,

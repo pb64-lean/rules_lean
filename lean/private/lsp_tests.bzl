@@ -9,6 +9,11 @@ _EXPECTED_SUFFIXES = [
     "lsp_smoke_dependency.lib/LspDependency.olean",
     "lsp_smoke_dependency.lib/LspDependency.ilean",
     "lsp_smoke_server.lsp_modules",
+    "lsp_smoke_server.lsp_sources/.rules_lean_lsp_root",
+    "lsp_smoke_server.lsp_sources/LspDependency.lean",
+    "lsp_smoke_server.lsp_sources/LspModuleLeaf.lean",
+    "lean/LspDependency.lean",
+    "lean/LspModuleLeaf.lean",
     "lsp_import_fixture.import",
 ]
 
@@ -47,6 +52,7 @@ def _lsp_import_test_fixture_impl(ctx):
             transitive_oleans = depset(),
             transitive_ileans = depset(),
             transitive_sources = depset(),
+            transitive_source_origins = depset(),
             transitive_module_data = depset(),
             transitive_c_files = depset(),
             transitive_o_files = depset(),
@@ -77,6 +83,7 @@ def _lsp_collision_test_fixture_impl(ctx):
             transitive_oleans = oleans,
             transitive_ileans = depset(),
             transitive_sources = depset(),
+            transitive_source_origins = depset(),
             transitive_module_data = depset(),
             transitive_c_files = depset(),
             transitive_o_files = depset(),

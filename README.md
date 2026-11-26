@@ -99,14 +99,19 @@ It executes `lean --server` from the caller's workspace directory with stdin,
 stdout, and stderr unchanged. The executable and standard-library paths come
 from Bazel's registered, platform-selected Lean toolchain; it never discovers a
 compiler through `PATH` or reconstructs an Elan directory. `LEAN_PATH` and
-`LEAN_SRC_PATH` are deterministic and include the transitive `.olean`, `.ilean`,
-normalized source, and Lake import outputs of `deps`. Bazel stages these files
+`LEAN_SRC_PATH` are deterministic and cover the transitive `.olean`, `.ilean`,
+source, and Lake import outputs of `deps`. Bazel stages the compiled files
 into the same unified module overlay used by Lean compilation, including only
 nonempty module sidecars (`.ir`, `.olean.private`, and `.olean.server`) because
 ordinary Lean rules declare empty placeholders for modules that do not produce
 them. The launcher therefore works from Bazel's runfiles tree as well as from
 workspace output symlinks without exposing invalid sidecars or separating a
-module from its transitive imports. Toolchain standard-library sources are used
+module from its transitive imports. `LEAN_SRC_PATH` points at a separate tree
+of symlinks to the original source files, so go-to-definition opens the file in
+your workspace instead of Bazel's normalized copy. Generated sources and sources
+from external repositories open inside Bazel's output tree, where edits do not
+persist, and a dependency whose provider records no original file falls back to
+its normalized copy. Toolchain standard-library sources are used
 when the distribution supplies `src/lean`; source-stripped toolchains continue
 to work with the project source roots alone. Analysis fails when two source-built
 roots claim the same logical module, because one language-server process cannot

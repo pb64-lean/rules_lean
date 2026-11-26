@@ -126,6 +126,32 @@ done < "$MANIFEST"
     )
     return staged
 
+def _stage_project_sources(ctx, roots, sources, origins):
+    """Expose original files by module name without moving compiled module families.
+
+    Each link sits at its module path under `<name>.lsp_sources` and targets the
+    file named by the matching `transitive_source_origins` entry, so the server
+    reports the checked-in file rather than Bazel's normalized copy.  The
+    normalized copies stay in the `.lsp_modules` overlay, which mirrors the
+    compile-time overlay, but are no longer on LEAN_SRC_PATH.
+
+    Limitations: a source whose provider records no origin (for example a
+    LeanInfo built outside these rules) falls back to its normalized copy;
+    generated sources and sources from external repositories resolve inside
+    Bazel's output tree; and the tree needs a platform with symlinks.
+    """
+    originals = {origin.source: origin.original for origin in origins}
+    marker = ctx.actions.declare_file(ctx.label.name + ".lsp_sources/.rules_lean_lsp_root")
+    ctx.actions.write(output = marker, content = "")
+    files = [marker]
+    for source in sources:
+        location = _module_location(source, roots)
+        original = originals.get(source, source)
+        link = ctx.actions.declare_file(ctx.label.name + ".lsp_sources/" + location.relative)
+        ctx.actions.symlink(output = link, target_file = original)
+        files.extend([link, original])
+    return struct(marker = marker, files = files)
+
 def _append_line(variable, expression):
     return '{variable}="${{{variable}:+${variable}:}}${{{expression}}}"'.format(
         variable = variable,
@@ -145,6 +171,12 @@ def _lean_lsp_server_impl(ctx):
     roots = deps_info.lean_path_entries.to_list()
     import_dirs = deps_info.transitive_import_dirs.to_list()
     staged_modules = _stage_project_modules(ctx, roots, regular_artifacts, module_data)
+    staged_sources = _stage_project_sources(
+        ctx,
+        roots,
+        deps_info.transitive_sources.to_list(),
+        deps_info.transitive_source_origins.to_list(),
+    )
 
     lean_runfile = _runfile_path(ctx, toolchain.lean)
     staged_modules_runfile = _runfile_path(ctx, staged_modules)
@@ -181,23 +213,28 @@ def _lean_lsp_server_impl(ctx):
         "    fi",
         "  fi",
         "  if [ -n \"$logical\" ] && [ -n \"${RUNFILES_MANIFEST_FILE:-}\" ] && [ -f \"$RUNFILES_MANIFEST_FILE\" ]; then",
-        "    candidate=$(awk -v key=\"$logical\" 'index($0, key \" \") == 1 { print substr($0, length(key) + 2); exit }' \"$RUNFILES_MANIFEST_FILE\")",
+        "    candidate=",
+        "    while IFS=' ' read -r logical_file physical; do",
+        "      if [ \"$logical_file\" = \"$logical\" ]; then candidate=$physical; break; fi",
+        "    done < \"$RUNFILES_MANIFEST_FILE\"",
         "    if [ -n \"$candidate\" ] && { [ \"$kind\" = d ] && [ -d \"$candidate\" ] || [ \"$kind\" = f ] && [ -e \"$candidate\" ]; }; then",
         "      printf '%s\\n' \"$candidate\"",
         "      return 0",
         "    fi",
         "    if [ \"$kind\" = d ]; then",
-        "      candidate=$(awk -v key=\"$logical/\" '",
-        "        index($0, key) == 1 {",
-        "          split_at = index($0, \" \")",
-        "          logical_file = substr($0, 1, split_at - 1)",
-        "          physical = substr($0, split_at + 1)",
-        "          suffix = substr(logical_file, length(key) + 1)",
-        "          count = split(suffix, parts, \"/\")",
-        "          for (i = 1; i <= count; i++) sub(\"/[^/]*$\", \"\", physical)",
-        "          print physical",
-        "          exit",
-        "        }' \"$RUNFILES_MANIFEST_FILE\")",
+        "      while IFS=' ' read -r logical_file physical; do",
+        "        case $logical_file in",
+        "          \"$logical\"/*)",
+        "            candidate=$physical",
+        "            suffix=${logical_file#\"$logical\"/}",
+        "            while :; do",
+        "              candidate=${candidate%/*}",
+        "              case $suffix in */*) suffix=${suffix#*/} ;; *) break ;; esac",
+        "            done",
+        "            break",
+        "            ;;",
+        "        esac",
+        "      done < \"$RUNFILES_MANIFEST_FILE\"",
         "      if [ -n \"$candidate\" ] && [ -d \"$candidate\" ]; then",
         "        printf '%s\\n' \"$candidate\"",
         "        return 0",
@@ -238,6 +275,11 @@ def _lean_lsp_server_impl(ctx):
             _shell_quote(staged_modules_runfile),
             _shell_quote(staged_modules.path),
         ),
+        "SOURCE_MARKER=$(resolve_runfile %s %s f) || die 'cannot resolve the original Lean source tree'" % (
+            _shell_quote(_runfile_path(ctx, staged_sources.marker)),
+            _shell_quote(staged_sources.marker.path),
+        ),
+        "STAGED_SOURCES=${SOURCE_MARKER%/*}",
         "",
         "LEAN_HOME=" + _shell_quote(toolchain.toolchain_root),
         "if [ -z \"$LEAN_HOME\" ] || [ ! -d \"$LEAN_HOME\" ]; then",
@@ -278,7 +320,7 @@ def _lean_lsp_server_impl(ctx):
 
     lines.extend([
         _append_line("LEAN_PATH_VALUE", "STAGED_MODULES"),
-        _append_line("LEAN_SRC_PATH_VALUE", "STAGED_MODULES"),
+        _append_line("LEAN_SRC_PATH_VALUE", "STAGED_SOURCES"),
     ])
 
     for index, directory in enumerate(import_dirs):
@@ -311,7 +353,7 @@ def _lean_lsp_server_impl(ctx):
     if toolchain.libleanshared:
         runtime_files.append(toolchain.libleanshared)
     runfiles = ctx.runfiles(
-        files = runtime_files + import_dirs + [staged_modules],
+        files = runtime_files + import_dirs + [staged_modules] + staged_sources.files,
     )
     for dep in ctx.attr.deps:
         runfiles = runfiles.merge(dep[DefaultInfo].default_runfiles)
@@ -330,6 +372,8 @@ lean_lsp_server = rule(
     LEAN_SRC_PATH are built deterministically from the registered toolchain and
     the transitive LeanInfo outputs of `deps`.  Lake setup-file discovery is
     disabled so it cannot replace that Bazel-owned closure.
+    Source navigation follows original source files through a separate symlink
+    tree, while compiled modules retain their complete staged module families.
     """,
     attrs = {
         "deps": attr.label_list(

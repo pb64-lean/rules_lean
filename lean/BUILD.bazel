@@ -114,11 +114,15 @@ sh_test(
     args = [
         "$(rlocationpath :lsp_smoke_server)",
         "$(rlocationpath private/lsp_workspace/LspOpen.lean)",
+        "$(rlocationpath LspDependency.lean)",
+        "$(rlocationpath LspModuleLeaf.lean)",
     ],
     data = [
         ":lsp_smoke_server",
         "private/lsp_workspace/LspOpen.lean",
         "private/lsp_workspace/lakefile.toml",
+        "LspDependency.lean",
+        "LspModuleLeaf.lean",
     ],
     size = "small",
 )
