@@ -14,11 +14,16 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    uses: pb64-lean/.github/.github/workflows/bazel-ci.yml@main
+    uses: ./.github/workflows/hermetic-bazel.yml
     with:
       post_bazel: build //lean/assurance/testdata:demo_assurance_test_manifest
+      # This module has no private dependencies, so it needs no read token.
+      private_deps: false
 
   local_examples:
     name: ${{ matrix.workspace }}
