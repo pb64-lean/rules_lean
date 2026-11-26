@@ -140,7 +140,7 @@
     "//lean:extensions.bzl%lean": {
       "general": {
         "bzlTransitiveDigest": "yUE386sf/IF42kbW5L/PrxxyfmPnZ7dLeSJAzaE1+kw=",
-        "usagesDigest": "RlZpJ1UljA+79cvH/9lOiafd13KUy3AAWM+6mxFFY6w=",
+        "usagesDigest": "3SqYpNwaf5wGL4DxbDaNn+wORv8cUti/Z9GZnVSBF5I=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -148,12 +148,11 @@
           "lean4_toolchain": {
             "repoRuleId": "@@//lean:repositories.bzl%lean_nix_toolchain_repository",
             "attributes": {
-              "nix_file": "@@//:nixpkgs.nix",
+              "nix_file": "@@//nix:toolchain.nix",
               "nix_file_deps": [
-                "@@//:nixpkgs.json",
-                "@@//:patches/0001-http-duplex.patch",
-                "@@//:patches/0002-http-upgrade.patch",
-                "@@//:patches/0003-signal-selector.patch"
+                "@@//nix:default.nix",
+                "@@//nix:lean-overlay.nix",
+                "@@//nix:sources.json"
               ],
               "attr": "lean4_upstream_std"
             }

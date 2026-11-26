@@ -39,6 +39,17 @@ run does not validate them end to end. The extension also
 supports Nix-provided toolchains through `nix_toolchain`. Their configuration is defined in
 [`lean/extensions.bzl`](lean/extensions.bzl).
 
+This repository's own tests run on the Lean 4.35.0 toolchain pinned under
+[`nix/`](nix), which fetches only nixpkgs, Lean, and leantar by hash. The root
+`nixpkgs.nix` is a separate Lean 4.34.0 package set with HTTP patches, kept for
+workspaces that load it as `@rules_lean//:nixpkgs.nix`; the tests here do not
+exercise it.
+
+Compile actions declare the toolchain's shared runtime library along with the
+`lean` and `leanc` launchers, because the launchers can be byte-identical
+across Lean releases. Replacing the toolchain therefore recompiles Lean
+sources instead of reusing outputs of the previous compiler.
+
 A `nix_toolchain` keeps its realized output rooted through
 `.lean-toolchain-gc-root` in Bazel's generated repository. Removing that
 repository releases the root; ordinary Nix garbage collection cannot leave a
