@@ -19,11 +19,9 @@ permissions:
 
 jobs:
   test:
-    uses: ./.github/workflows/hermetic-bazel.yml
+    uses: pb64-lean/.github/.github/workflows/bazel-ci.yml@main
     with:
       post_bazel: build //lean/assurance/testdata:demo_assurance_test_manifest
-      # This module has no private dependencies, so it needs no read token.
-      private_deps: false
 
   local_examples:
     name: ${{ matrix.workspace }}
@@ -42,7 +40,9 @@ jobs:
           - workspace: examples/mathlib_deps
             lean_toolchain: leanprover/lean4:v4.33.1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Provision explicit local Lean toolchain
         env:
@@ -92,7 +92,9 @@ jobs:
     runs-on: [self-hosted, nixos, lean-hermetic]
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Verify no preinstalled Lean
         run: |
