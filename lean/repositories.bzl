@@ -40,6 +40,28 @@ _LEAN4_RELEASES = {
             "strip_prefix": "lean-4.14.0-darwin_aarch64",
         },
     },
+    "v4.35.0": {
+        "linux-x86_64": {
+            "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux.tar.zst",
+            "sha256": "7289597a44543246c9227b8cae501767e095ce17f6d448b95fc4a8dc97268f6d",
+            "strip_prefix": "lean-4.35.0-linux",
+        },
+        "linux-aarch64": {
+            "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-linux_aarch64.tar.zst",
+            "sha256": "c8f0f8a3920e839718b1343e6781fd80a3e9b1024fbcd7078eb30f54e806b028",
+            "strip_prefix": "lean-4.35.0-linux_aarch64",
+        },
+        "darwin-x86_64": {
+            "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-darwin.tar.zst",
+            "sha256": "0b43be5c7ecfb36016566a41005ab62bdb04743e6bfd5837e45f796ef4750b4e",
+            "strip_prefix": "lean-4.35.0-darwin",
+        },
+        "darwin-aarch64": {
+            "url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-darwin_aarch64.tar.zst",
+            "sha256": "c0c6f34f35ba1dcc5c4a5fd106fefab9eb5e8469712624dd2c868d51b63177c2",
+            "strip_prefix": "lean-4.35.0-darwin_aarch64",
+        },
+    },
 }
 
 _LEAN_STDLIB_SOURCE_PATH = "src/lean"
@@ -348,12 +370,12 @@ lean_toolchain_repository = repository_rule(
     Example:
         lean_toolchain_repository(
             name = "lean4_toolchain",
-            version = "v4.3.0",
+            version = "v4.35.0",
         )
     """,
     attrs = {
         "version": attr.string(
-            doc = "Lean version to download (e.g., 'v4.3.0').",
+            doc = "Lean version to download (e.g., 'v4.35.0').",
             mandatory = True,
         ),
         "url": attr.string(
@@ -556,7 +578,7 @@ toolchain(
     toolchain_type = "@rules_lean//lean:toolchain_type",
 )
 
-exports_files(glob(["bin/*", "lib/lean/libleanshared.*", "lib/lean/libleanportable.a"], allow_empty = True))
+exports_files(glob(["bin/*", "lib/lean/libLake.a", "lib/lean/libleanshared.*", "lib/lean/libleanportable.a"], allow_empty = True))
 '''.format(
         version = version,
         shared_lib_ext = shared_lib_ext,
@@ -779,7 +801,7 @@ toolchain(
     toolchain_type = "@rules_lean//lean:toolchain_type",
 )
 
-exports_files(glob(["bin/*", "lib/lean/libleanshared.*", "lib/lean/libleanportable.a"], allow_empty = True))
+exports_files(glob(["bin/*", "lib/lean/libLake.a", "lib/lean/libleanshared.*", "lib/lean/libleanportable.a"], allow_empty = True))
 '''.format(
         version = version,
         shared_lib_ext = shared_lib_ext,
@@ -803,18 +825,23 @@ lean_nix_toolchain_repository = repository_rule(
     Example:
         lean_nix_toolchain_repository(
             name = "lean4_toolchain",
-            nix_file = "//:nixpkgs.nix",
-            nix_file_deps = ["//:nixpkgs.json"],
+            attr = "lean4_upstream_std",
+            nix_file = "@rules_lean//nix:toolchain.nix",
+            nix_file_deps = [
+                "@rules_lean//nix:default.nix",
+                "@rules_lean//nix:lean-overlay.nix",
+                "@rules_lean//nix:sources.json",
+            ],
         )
     """,
     attrs = {
         "nix_file": attr.label(
-            doc = "Nix file that evaluates to a nixpkgs function (e.g., nixpkgs.nix).",
+            doc = "Nix file that evaluates to a nixpkgs function (e.g., @rules_lean//nix:toolchain.nix).",
             mandatory = True,
             allow_single_file = True,
         ),
         "nix_file_deps": attr.label_list(
-            doc = "Dependencies of nix_file (e.g., nixpkgs.json).",
+            doc = "Source files imported or read by the selected Nix attribute, including its pins and patches.",
             allow_files = True,
         ),
         "attr": attr.string(

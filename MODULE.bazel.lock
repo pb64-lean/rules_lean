@@ -139,7 +139,7 @@
   "moduleExtensions": {
     "//lean:extensions.bzl%lean": {
       "general": {
-        "bzlTransitiveDigest": "yUE386sf/IF42kbW5L/PrxxyfmPnZ7dLeSJAzaE1+kw=",
+        "bzlTransitiveDigest": "wBGvgrtpyQNQj/b0vK6QfL6t2D8rHEpWAlVk7wgQ9h0=",
         "usagesDigest": "3SqYpNwaf5wGL4DxbDaNn+wORv8cUti/Z9GZnVSBF5I=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},

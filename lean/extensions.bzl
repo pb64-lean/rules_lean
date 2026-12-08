@@ -146,8 +146,8 @@ _toolchain_tag = tag_class(
             mandatory = True,
         ),
         "version": attr.string(
-            doc = "Lean version to download (e.g., 'v4.3.0').",
-            default = "v4.3.0",
+            doc = "Lean version to download.",
+            default = "v4.35.0",
         ),
         "url": attr.string(
             doc = "Override URL for downloading (optional).",
@@ -192,12 +192,12 @@ _nix_toolchain_tag = tag_class(
             mandatory = True,
         ),
         "nix_file": attr.label(
-            doc = "Nix file that evaluates to a nixpkgs function (e.g., //:nixpkgs.nix).",
+            doc = "Nix file that evaluates to a nixpkgs function (e.g., @rules_lean//nix:toolchain.nix).",
             mandatory = True,
             allow_single_file = True,
         ),
         "nix_file_deps": attr.label_list(
-            doc = "Dependencies of nix_file (e.g., //:nixpkgs.json).",
+            doc = "Source files imported or read by the selected Nix attribute, including its pins and patches.",
             allow_files = True,
         ),
         "attr": attr.string(

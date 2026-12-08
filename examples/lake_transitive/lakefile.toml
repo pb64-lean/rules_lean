@@ -5,4 +5,4 @@ name = "lake_transitive_example"
 [[require]]
 name = "protobuf"
 git = "https://github.com/Lean-zh/protobuf"
-rev = "45c79938eb2653787ad07dfa22425388c2f2029a"
+rev = "v0.4.0"

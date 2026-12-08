@@ -18,8 +18,7 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 
 # Development toolchain for this module: Lean 4.35.0 as pinned under //nix.
 # Consumers configure and register a toolchain through
-# @rules_lean//lean:extensions.bzl. The root nixpkgs.nix (Lean 4.34.0 with HTTP
-# patches) is exported for workspaces that still load it and is not used here.
+# @rules_lean//lean:extensions.bzl.
 lean = use_extension("//lean:extensions.bzl", "lean", dev_dependency = True)
 lean.nix_toolchain(
     name = "lean4",

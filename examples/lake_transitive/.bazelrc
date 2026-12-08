@@ -1,10 +1,6 @@
 # Bazel config for the transitive Lake-dependency example.
 common --enable_bzlmod
 
-# Lean-zh/protobuf pins Lean v4.27.0; make the local (elan) toolchain resolve to
-# that version when the lean.local_toolchain repo rule runs `lean --version`.
-common --repo_env=ELAN_TOOLCHAIN=leanprover/lean4:v4.27.0
-
 # macOS deployment target for the host C/C++ toolchain.
 build --macos_minimum_os=13.0
 build --host_macos_minimum_os=13.0

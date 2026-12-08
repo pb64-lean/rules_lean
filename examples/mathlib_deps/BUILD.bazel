@@ -1,12 +1,22 @@
 # examples/mathlib_deps/BUILD.bazel
+load("@rules_cc//cc:cc_import.bzl", "cc_import")
 load("@rules_lean//lean:defs.bzl", "lean_library", "lean_test")
 
 package(default_visibility = ["//visibility:public"])
 
+# Mathlib's importGraph dependency uses Lake's native API.
+cc_import(
+    name = "lake_runtime",
+    static_library = "@lean4_toolchain//:lib/lean/libLake.a",
+)
+
 lean_library(
     name = "mathlib_proof",
     srcs = ["MathlibProof.lean"],
-    deps = ["@mathlib//:Mathlib"],
+    deps = [
+        "@mathlib//:Mathlib",
+        ":lake_runtime",
+    ],
 )
 
 lean_test(

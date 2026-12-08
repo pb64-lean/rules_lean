@@ -320,8 +320,8 @@
     },
     "@@rules_lean+//lean:extensions.bzl%lean": {
       "general": {
-        "bzlTransitiveDigest": "7UKvpXNwEkQm7rCDj+dn1qidNnYKF4A5ONZ2CfbrHWM=",
-        "usagesDigest": "UHKfDbycYSUAvCFJU0grVTt2c6Tg7+7XYk+9cDgRBMI=",
+        "bzlTransitiveDigest": "wBGvgrtpyQNQj/b0vK6QfL6t2D8rHEpWAlVk7wgQ9h0=",
+        "usagesDigest": "0O9ZL5+z1dLwTN4N688Re/nVrjFD5QIz228VjpBTBU0=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -329,7 +329,7 @@
           "lean4_toolchain": {
             "repoRuleId": "@@rules_lean+//lean:repositories.bzl%lean_toolchain_repository",
             "attributes": {
-              "version": "v4.14.0",
+              "version": "v4.35.0",
               "url": "",
               "sha256": "",
               "strip_prefix": ""

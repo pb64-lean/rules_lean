@@ -460,6 +460,10 @@ def _compile_c_to_object(ctx, toolchain, module, output_dir, lean_path):
     cc_args.add("-I", toolchain.lean_include)
     cc_args.add("-fPIC")
     cc_args.add("-O3")
+    # Match Lean/Lake release C flags while retaining runtime assertions in
+    # debug and fastbuild configurations.
+    if ctx.var.get("COMPILATION_MODE") == "opt":
+        cc_args.add("-DNDEBUG")
     cc_args.add(module.c_file)
 
     # leanc otherwise defaults macOS objects to a fictional minimum OS 99.0.

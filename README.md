@@ -10,19 +10,42 @@ targets.
 
 ## Setup
 
-Add the module and register a Lean toolchain in `MODULE.bazel`:
+Add the module and register the pinned Lean 4.35.0 Nix toolchain in
+`MODULE.bazel`.
 
 ```starlark
 bazel_dep(name = "rules_lean", version = "0.1.0")
 
 lean = use_extension("@rules_lean//lean:extensions.bzl", "lean")
-lean.local_toolchain(name = "lean4", expected_version = "4.31.0")
+lean.nix_toolchain(
+    name = "lean4",
+    attr = "lean4_upstream_std",
+    nix_file = "@rules_lean//nix:toolchain.nix",
+    nix_file_deps = [
+        "@rules_lean//nix:default.nix",
+        "@rules_lean//nix:lean-overlay.nix",
+        "@rules_lean//nix:sources.json",
+    ],
+)
 use_repo(lean, "lean4_toolchain")
 
 register_toolchains("@lean4_toolchain//:all")
 ```
 
-`local_toolchain` requires an absolute `lean_home` when provided. Otherwise it
+The repository tests use `lean4_upstream_std`, which builds vanilla upstream
+Lean from the sources pinned under [`nix/`](nix). To use the Std HTTP duplex,
+protocol upgrade, and signal selector patches, select
+`attr = "lean4_upstream_std_http"` and append these labels to `nix_file_deps`.
+
+```starlark
+"@rules_lean//nix:patches/0001-http-duplex.patch",
+"@rules_lean//nix:patches/0002-http-upgrade.patch",
+"@rules_lean//nix:patches/0003-signal-selector.patch",
+```
+
+For a local installation, register
+`lean.local_toolchain(name = "lean4", expected_version = "4.35.0")`. Supply an
+absolute `lean_home` to select the installation directory. By default the tag
 resolves `lean` from `PATH`, asks that executable for its installation prefix,
 and validates the version and complete Lean/Lake/header/runtime layout. When an
 `expected_version` differs from the PATH installation, it may use the compiler
@@ -31,19 +54,9 @@ string.
 
 The `toolchain` tag downloads supported official releases with checked-in
 SHA-256 digests and exact archive prefixes. A custom archive is accepted only
-when `url`, `sha256`, and `strip_prefix` are all provided. Caveat: of the
-digests pinned in [`lean/repositories.bzl`](lean/repositories.bzl)
-(`_LEAN4_RELEASES`), CI exercises only v4.14.0 on linux-x86_64; the remaining
-version/platform entries fail closed on any digest mismatch, but a green CI
-run does not validate them end to end. The extension also
-supports Nix-provided toolchains through `nix_toolchain`. Their configuration is defined in
-[`lean/extensions.bzl`](lean/extensions.bzl).
-
-This repository's own tests run on the Lean 4.35.0 toolchain pinned under
-[`nix/`](nix), which fetches only nixpkgs, Lean, and leantar by hash. The root
-`nixpkgs.nix` is a separate Lean 4.34.0 package set with HTTP patches, kept for
-workspaces that load it as `@rules_lean//:nixpkgs.nix`; the tests here do not
-exercise it.
+when `url`, `sha256`, and `strip_prefix` are all provided. CI exercises
+v4.35.0 on linux-x86_64. All supported version and platform combinations are
+listed in `_LEAN4_RELEASES` in [`lean/repositories.bzl`](lean/repositories.bzl).
 
 Compile actions declare the toolchain's shared runtime library along with the
 `lean` and `leanc` launchers, because the launchers can be byte-identical
@@ -329,7 +342,7 @@ lean_prebuilt_lake_library(
     srcs = glob([".lake/build/lib/lean/**"]),
     import_roots = [".lake/build/lib/lean/Package.olean"],
     native_srcs = glob([".lake/build/ir/**/*.c"]),
-    expected_lean_version = "4.33.1",
+    expected_lean_version = "4.35.0",
 )
 ```
 
@@ -384,6 +397,10 @@ as Mathlib dependencies. Cache command failures and incomplete transitive
 module families fail closed by default. Setting `allow_source_fallback = True`
 explicitly permits the same pinned, root-scoped library closure to be built from
 source, which can be substantially more expensive.
+
+Native executables whose Mathlib closure imports Lake also need the toolchain's
+`lib/lean/libLake.a`. The factorial example declares this archive with
+`cc_import` in its [BUILD file](examples/mathlib_deps/BUILD.bazel).
 
 ## Examples
 

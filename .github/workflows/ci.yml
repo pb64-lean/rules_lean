@@ -30,58 +30,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - workspace: examples/basic_lean
-            lean_toolchain: leanprover/lean4:v4.26.0
-          - workspace: examples/lake_deps
-            lean_toolchain: leanprover/lean4:v4.26.0
-          - workspace: examples/lake_transitive
-            lean_toolchain: leanprover/lean4:v4.27.0
-          - workspace: examples/mathlib_deps
-            lean_toolchain: leanprover/lean4:v4.33.1
+        workspace:
+          - examples/basic_lean
+          - examples/lake_deps
+          - examples/lake_transitive
+          - examples/mathlib_deps
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
-
-      - name: Provision explicit local Lean toolchain
-        env:
-          LEAN_TOOLCHAIN: ${{ matrix.lean_toolchain }}
-        run: |
-          set -euo pipefail
-          elan_root=$(nix-build "$GITHUB_WORKSPACE/nixpkgs.nix" --no-out-link -A elan)
-          # LEAN_TOOLCHAIN is supplied by the step environment.
-          # shellcheck disable=SC2153
-          elan_home="$RUNNER_TEMP/rules-lean-elan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${LEAN_TOOLCHAIN##*:}"
-          export PATH="$elan_root/bin:$PATH"
-          export ELAN_HOME="$elan_home"
-          export ELAN_TOOLCHAIN="$LEAN_TOOLCHAIN"
-          # Self-hosted runners preserve RUNNER_TEMP. A retried/reused run id
-          # can therefore leave this supposedly isolated toolchain installed,
-          # and `elan toolchain install` treats that harmless state as an error.
-          rm -rf "$ELAN_HOME"
-          # Release downloads can be interrupted by a connection reset. Retry
-          # provisioning only; compilation and test failures are never retried.
-          for attempt in 1 2 3; do
-            if elan toolchain install "$ELAN_TOOLCHAIN"; then
-              break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-              exit 1
-            fi
-            echo "::warning::Lean download failed; retrying provisioning (attempt $((attempt + 1))/3)"
-            sleep "$((attempt * 5))"
-          done
-          lean_path=$(elan which lean)
-          case "$lean_path" in
-            "$ELAN_HOME"/*/bin/lean) ;;
-            *) echo "::error::unexpected Lean path: $lean_path"; exit 1 ;;
-          esac
-          lean --version
-          lean --print-prefix
-          echo "$elan_root/bin" >> "$GITHUB_PATH"
-          echo "ELAN_HOME=$ELAN_HOME" >> "$GITHUB_ENV"
-          echo "ELAN_TOOLCHAIN=$ELAN_TOOLCHAIN" >> "$GITHUB_ENV"
 
       - name: Test standalone workspace
         working-directory: ${{ matrix.workspace }}

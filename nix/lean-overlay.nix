@@ -17,7 +17,7 @@ let
     install -Dm755 "$src/leantar" "$out/bin/leantar"
   '';
 in {
-  lean4_upstream_std = prev.lean4.overrideAttrs (old: {
+  lean4_upstream_std = prev.lean4.overrideAttrs (finalAttrs: old: {
     inherit (source) version;
     src = prev.fetchFromGitHub {
       owner = "leanprover";
@@ -50,10 +50,18 @@ in {
     passthru = old.passthru // {
       tests = old.passthru.tests // {
         version = prev.testers.testVersion {
-          package = final.lean4_upstream_std;
+          package = finalAttrs.finalPackage;
           version = source.version;
         };
       };
     };
+  });
+
+  lean4_upstream_std_http = final.lean4_upstream_std.overrideAttrs (old: {
+    patches = (old.patches or []) ++ [
+      ./patches/0001-http-duplex.patch
+      ./patches/0002-http-upgrade.patch
+      ./patches/0003-signal-selector.patch
+    ];
   });
 }
