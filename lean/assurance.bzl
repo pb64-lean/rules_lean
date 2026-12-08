@@ -289,6 +289,18 @@ def lean_assurance_test(
         _require_explicit("principal_theorems", principal_theorems)
         _require_explicit("allowed_axioms", allowed_axioms)
         _require_explicit("module_prefixes", module_prefixes)
+        # Inventories are written from the owning module's root. Qualify its
+        # own targets and its module-generated repositories when consumed.
+        owner = native.repo_name()
+        if owner:
+            qualified = []
+            for label in expected_native_targets:
+                if label.startswith("//"):
+                    label = "@" + owner + label
+                elif label.startswith("@+"):
+                    label = "@" + owner + label[1:]
+                qualified.append(label)
+            expected_native_targets = qualified
         if allowed_extern_modules != None:
             fail("exact policy uses expected_extern_declarations, not allowed_extern_modules")
         if fail_on_unsafe != None:
