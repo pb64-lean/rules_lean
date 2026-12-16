@@ -13,7 +13,7 @@ DefaultInfo and runfiles, which keeps import-only builds cheap.
 load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cpp_toolchain", "use_cc_toolchain")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load(":private/compile.bzl", "create_lean_cc_info", "use_lean_static_runtime")
+load(":private/compile.bzl", "create_lean_cc_info", "leanc_inputs", "use_lean_static_runtime")
 load(":providers.bzl", "LeanInfo")
 
 _TOOLCHAIN_TYPE = "@rules_lean//lean:toolchain_type"
@@ -142,7 +142,7 @@ if [ "$#" -gt 0 ]; then cp -f "$@" "$OUT/$directory/"; fi
 
 def _compile_native_sources(ctx, toolchain):
     objects = []
-    runtime_headers = depset(toolchain.runtime_headers)
+    compiler_inputs = leanc_inputs(toolchain)
     lean_header = [header for header in toolchain.runtime_headers if header.path.endswith("/lean/lean.h")]
     if lean_header:
         include_dir = lean_header[0].dirname.rsplit("/", 1)[0]
@@ -170,7 +170,7 @@ def _compile_native_sources(ctx, toolchain):
             arguments = [args],
             inputs = depset(
                 direct = [source],
-                transitive = [runtime_headers],
+                transitive = [compiler_inputs],
             ),
             outputs = [output],
             mnemonic = "LeanPrebuiltCCompile",

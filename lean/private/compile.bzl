@@ -8,7 +8,7 @@ lean_binary, and other rules.
 load("@rules_cc//cc:action_names.bzl", "CPP_LINK_STATIC_LIBRARY_ACTION_NAME")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
-load("//lean:providers.bzl", "LeanGeneratedSourceInfo", "LeanInfo", "LeanLibraryInfo", "merge_lean_info")
+load("//lean:providers.bzl", "LeanGeneratedSourceInfo", "LeanInfo", "merge_lean_info")
 
 def _get_lean_toolchain(ctx):
     """Get the Lean toolchain from the context."""
@@ -29,10 +29,30 @@ def _module_name_from_path(path):
     # Unicode and literal dots without duplicating Lean's evolving token table.
     return ".".join(["«" + part + "»" for part in path.split("/")])
 
-def module_name_to_path(name):
-    """Convert a displayed Lean module name to its literal module-relative path."""
+# Match Lean.isLetterLike and Lean.isSubScriptAlnum (Init/Meta/Defs).
+# Each range has a fixed UTF-8 width, so byte slices in Bazel preserve
+# code point order. Quoted components do not need a character table.
+_LETTERS = [
+    ("À", "ſ"), ("Α", "Ω"), ("α", "ω"), ("ϊ", "ϻ"),
+    ("ἀ", "῾"), ("℀", "⅏"), ("𝒜", "𝖟"),
+]
+_SUBSCRIPTS = [("₀", "₉"), ("ₐ", "ₜ"), ("ᵢ", "ᵪ"), ("ⱼ", "ⱼ")]
+
+def _identifier_char(name, index, first, invalid):
+    c = name[index]
+    if c.isalpha() or c == "_" or (not first and (c.isdigit() or c in "'!?")):
+        return c
+    for lo, hi in (_LETTERS if first else _LETTERS + _SUBSCRIPTS):
+        c = name[index:index + len(lo)]
+        if lo <= c and c <= hi and c not in ["×", "÷", "Π", "Σ", "λ"]:
+            return c
+    fail(invalid)
+
+def module_name_components(name, kind = "module prefix"):
+    """Parse a Lean name as a sequence of nonempty string components."""
     # Split at namespace dots only. A quoted name component can contain literal
     # dots and spaces; the closing guillemet cannot occur inside a Lean escape.
+    invalid = "invalid %s '%s'" % (kind, name)
     parts = []
     current = ""
     quoted = False
@@ -43,7 +63,7 @@ def module_name_to_path(name):
             continue
         if not quoted and name[index:index + len("«")] == "«":
             if current or closed:
-                fail("invalid quoted Lean module name: " + name)
+                fail(invalid)
             quoted = True
             skip_until = index + len("«")
         elif quoted and name[index:index + len("»")] == "»":
@@ -52,18 +72,24 @@ def module_name_to_path(name):
             skip_until = index + len("»")
         elif not quoted and name[index] == ".":
             if not current:
-                fail("empty Lean module name component: " + name)
+                fail(invalid)
             parts.append(current)
             current = ""
             closed = False
         else:
             if closed:
-                fail("invalid quoted Lean module name: " + name)
-            current += name[index]
+                fail(invalid)
+            c = name[index] if quoted else _identifier_char(name, index, not current, invalid)
+            current += c
+            skip_until = index + len(c)
     if quoted or not current:
-        fail("invalid Lean module name: " + name)
+        fail(invalid)
     parts.append(current)
-    return "/".join(parts)
+    return parts
+
+def module_name_to_path(name):
+    """Convert a displayed Lean module name to its literal module-relative path."""
+    return "/".join(module_name_components(name))
 
 module_name_from_path = _module_name_from_path
 
@@ -225,21 +251,12 @@ def lean_runtime_cc_info(toolchain, static_runtime = False):
         return toolchain.static_runtime_cc_info
     return toolchain.shared_runtime_cc_info
 
-def _compiler_files(toolchain, driver):
-    """Files that identify the compiler behind a toolchain driver.
-
-    `bin/lean` and `bin/leanc` are small launchers that can be byte-identical
-    across Lean releases; the compiler itself lives in the shared runtime
-    library. Declaring that library on every compile action keeps Bazel from
-    reusing `.olean` and `.c` outputs produced by a different Lean after the
-    toolchain is replaced. The standard library's `.olean` files are read from
-    the toolchain root without being declared, so a toolchain that changes
-    only those files, with an identical runtime library, is not detected.
-    """
-    files = [driver]
-    if toolchain.libleanshared:
-        files.append(toolchain.libleanshared)
-    return files
+def leanc_inputs(toolchain):
+    """Inputs shared by generated C, prebuilt C and Lake package builds."""
+    return depset(
+        direct = [toolchain.leanc] + toolchain.runtime_headers,
+        transitive = [toolchain.compiler_libraries, toolchain.bundled_cc_files],
+    )
 
 def _lean_path_string(toolchain, deps_info, output_dir):
     """Construct the LEAN_PATH environment variable value.
@@ -432,13 +449,15 @@ done < "$TMP/manifest"
         inputs = depset(
             direct = [driver] + [m.src for m in modules] + extra_inputs,
             transitive = [
+                toolchain.stdlib_files,
+                toolchain.compiler_libraries,
                 deps_info.transitive_oleans,
                 deps_info.transitive_module_data,
                 deps_info.transitive_import_dirs,
             ],
         ),
         outputs = outputs,
-        tools = _compiler_files(toolchain, toolchain.lean) + extra_tools,
+        tools = [toolchain.lean] + extra_tools,
         env = compile_env,
         # The driver uses standard shell utilities (cat, cp, cut, dirname,
         # grep, ln, mkdir, mktemp, rm, sed, and tsort). Allow callers to provide a
@@ -457,7 +476,7 @@ def _compile_c_to_object(ctx, toolchain, module, output_dir, lean_path):
     cc_args = ctx.actions.args()
     cc_args.add("-c")
     cc_args.add("-o", o_file)
-    cc_args.add("-I", toolchain.lean_include)
+    cc_args.add("-I", _toolchain_root(toolchain) + "/" + toolchain.lean_include)
     cc_args.add("-fPIC")
     cc_args.add("-O3")
     # Match Lean/Lake release C flags while retaining runtime assertions in
@@ -477,8 +496,7 @@ def _compile_c_to_object(ctx, toolchain, module, output_dir, lean_path):
     ctx.actions.run(
         executable = toolchain.leanc,
         arguments = [cc_args],
-        inputs = [module.c_file],
-        tools = _compiler_files(toolchain, toolchain.leanc),
+        inputs = depset([module.c_file], transitive = [leanc_inputs(toolchain)]),
         outputs = [o_file],
         env = cc_env,
         mnemonic = "LeancCompile",
@@ -608,6 +626,7 @@ def _compile_lean_sources(
             transitive = [deps_info.transitive_o_files],
         ),
         module_names = module_names,
+        lean_archives = deps_info.lean_archives,
         lean_path_entries = depset(
             # Root of this target's compiled module tree (carries any external-repo
             # prefix so the entry is valid when consumed from another repository).
@@ -642,6 +661,7 @@ def _merge_compilations(results):
         c_files = depset(outputs["c_files"]),
         o_files = depset(outputs["o_files"]),
         module_names = outputs["module_names"],
+        lean_archives = dependencies.lean_archives,
         transitive_oleans = dependencies.transitive_oleans,
         transitive_ileans = dependencies.transitive_ileans,
         transitive_sources = dependencies.transitive_sources,
@@ -654,6 +674,17 @@ def _merge_compilations(results):
     )
     return struct(lean_info = info, **outputs)
 
+def _generated_source_info(ctx):
+    if len(ctx.attr.srcs) == 1 and LeanGeneratedSourceInfo in ctx.attr.srcs[0]:
+        return ctx.attr.srcs[0][LeanGeneratedSourceInfo]
+    return None
+
+def declare_lean_archive(ctx):
+    """Declare the file before compilation so LeanInfo can identify it at link time."""
+    generated = _generated_source_info(ctx)
+    sources = generated.lean_srcs if generated else ctx.files.srcs
+    return ctx.actions.declare_file("lib" + ctx.label.name + ".a") if sources else None
+
 def compile_lean_sources(
         ctx,
         toolchain,
@@ -663,11 +694,11 @@ def compile_lean_sources(
         emit_c = True,
         extra_inputs = [],
         extra_tools = [],
-        compile_env = {}):
-    deps_info = merge_lean_info(deps)
-    generated = None
-    if len(ctx.attr.srcs) == 1 and LeanGeneratedSourceInfo in ctx.attr.srcs[0]:
-        generated = ctx.attr.srcs[0][LeanGeneratedSourceInfo]
+        compile_env = {},
+        archive = None):
+    deps_info = merge_lean_info(deps, archive = archive)
+    generated = _generated_source_info(ctx)
+    if generated:
         srcs = generated.lean_srcs.to_list()
     module_deps = getattr(generated, "module_deps", None) if generated else None
     if module_deps == None:
@@ -709,7 +740,7 @@ def create_static_library(
         cc_toolchain,
         feature_configuration,
         o_files,
-        output_name):
+        static_lib):
     """Create a static library from object files.
 
     Args:
@@ -717,12 +748,8 @@ def create_static_library(
         cc_toolchain: The configured C/C++ toolchain
         feature_configuration: Enabled C/C++ toolchain features
         o_files: List of .o files
-        output_name: Name of the output library (without lib prefix or .a suffix)
-
-    Returns:
-        The static library File
+        static_lib: Declared archive output.
     """
-    static_lib = ctx.actions.declare_file("lib" + output_name + ".a")
 
     archiver = cc_common.get_tool_for_action(
         feature_configuration = feature_configuration,
@@ -761,8 +788,6 @@ def create_static_library(
         mnemonic = "LeanArchive",
         progress_message = "Creating static library %s" % static_lib.short_path,
     )
-
-    return static_lib
 
 def create_lean_cc_info(
         ctx,
@@ -809,7 +834,7 @@ def create_lean_cc_info(
     own_cc_info = CcInfo(
         compilation_context = compilation_context,
         linking_context = cc_common.create_linking_context(
-            linker_inputs = depset([linker_input]),
+            linker_inputs = depset([linker_input] if libraries or linkopts else []),
         ),
     )
 

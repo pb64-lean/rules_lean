@@ -37,6 +37,10 @@ def _has_shared_runtime(action):
 
 def _generated_actions_test_impl(ctx):
     env = analysistest.begin(ctx)
+    # Native consumers (generated_test) can still link these modules.
+    default = analysistest.target_under_test(env)[DefaultInfo]
+    for outputs in [default.files, default.default_runfiles.files]:
+        asserts.false(env, any([f.basename == "libgenerated.a" for f in outputs.to_list()]))
     actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "LeanCompile"]
     asserts.equals(env, 5, len(actions))
     for action in actions:
@@ -44,8 +48,10 @@ def _generated_actions_test_impl(ctx):
 
         # The launcher alone does not identify the Lean release.
         asserts.true(env, _has_shared_runtime(action))
+        inputs = [file.basename for file in action.inputs.to_list()]
+        for suffix in ["olean", "olean.private", "olean.server", "ilean", "ir", "ir.sig"]:
+            asserts.true(env, "Init." + suffix in inputs)
         if "Left.olean" in outputs or "Right.olean" in outputs:
-            inputs = [file.basename for file in action.inputs.to_list()]
             asserts.true(env, "Leaf.olean" in inputs)
             asserts.false(env, "Left.olean" in inputs)
             asserts.false(env, "Right.olean" in inputs)
@@ -53,6 +59,7 @@ def _generated_actions_test_impl(ctx):
     asserts.equals(env, 5, len(native))
     for action in native:
         asserts.true(env, _has_shared_runtime(action))
+        asserts.true(env, any([f.path.endswith("/lean/lean.h") for f in action.inputs.to_list()]))
     return analysistest.end(env)
 
 generated_actions_test = analysistest.make(_generated_actions_test_impl)

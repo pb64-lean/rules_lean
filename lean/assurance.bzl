@@ -8,6 +8,7 @@ partitioned between audited, declared-unaudited, and toolchain modules.
 """
 
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
+load(":private/compile.bzl", "module_name_components")
 load(":providers.bzl", "LeanAssuranceInfo", "LeanInfo", "LeanNativeClosureInfo")
 load(":test.bzl", "lean_test")
 
@@ -33,6 +34,15 @@ def _normalize_label(label):
 
 def _as_list(value):
     return value.to_list() if type(value) == "depset" else value
+
+def _link_artifacts(linker_input):
+    artifacts = list(_as_list(linker_input.additional_inputs))
+    for library in _as_list(linker_input.libraries):
+        for field in ["static_library", "pic_static_library", "dynamic_library", "interface_library"]:
+            artifact = getattr(library, field, None)
+            if artifact:
+                artifacts.append(artifact)
+    return artifacts
 
 def _native_closure_aspect_impl(target, ctx):
     transitive_targets = []
@@ -66,12 +76,8 @@ def _native_closure_aspect_impl(target, ctx):
         cc = target[CcInfo]
         direct_sources.extend([f.path for f in _as_list(cc.compilation_context.headers)])
         for linker_input in _as_list(cc.linking_context.linker_inputs):
-            direct_links.extend([f.path for f in _as_list(linker_input.additional_inputs)])
-            for library in _as_list(linker_input.libraries):
-                for field in ["static_library", "pic_static_library", "dynamic_library", "interface_library"]:
-                    artifact = getattr(library, field) if hasattr(library, field) else None
-                    if artifact != None:
-                        direct_links.append(artifact.path)
+            if linker_input.owner == target.label:
+                direct_links.extend([f.path for f in _link_artifacts(linker_input)])
 
     return [LeanNativeClosureInfo(
         targets = depset(direct_targets, transitive = transitive_targets),
@@ -102,9 +108,36 @@ def _lean_assurance_main_impl(ctx):
     if not modules:
         fail("lean_assurance_test '%s': deps provide no Lean modules" % ctx.label)
 
-    native_targets = sorted(depset(transitive = native_targets_transitive).to_list())
+    # The aspect also records header-only targets and sources. A forwarding
+    # rule can merge CcInfo through any attribute, so independently inspect
+    # the actual link closure, even on targets that provide LeanInfo.
+    toolchain = ctx.toolchains["@rules_lean//lean:toolchain_type"].lean_toolchain
+    runtime_inputs = [
+        linker_input
+        for runtime in [toolchain.shared_runtime_cc_info, toolchain.static_runtime_cc_info]
+        if runtime
+        for linker_input in _as_list(runtime.linking_context.linker_inputs)
+    ]
+    owners = []
+    artifacts = []
+    for dep in ctx.attr.deps:
+        if CcInfo not in dep:
+            continue
+        archives = {f: True for f in getattr(dep[LeanInfo], "lean_archives", depset()).to_list()}
+        for linker_input in _as_list(dep[CcInfo].linking_context.linker_inputs):
+            if linker_input in runtime_inputs:
+                continue
+            files = _link_artifacts(linker_input)
+            if (len(_as_list(linker_input.libraries)) == 1 and
+                len(files) == 1 and files[0] in archives and files[0].owner == linker_input.owner and
+                not _as_list(linker_input.user_link_flags) and not _as_list(linker_input.additional_inputs)):
+                continue
+            owners.append(_normalize_label(linker_input.owner))
+            artifacts.extend([f.path for f in files])
+
+    native_targets = sorted(depset(owners, transitive = native_targets_transitive).to_list())
     native_sources = sorted(depset(transitive = native_sources_transitive).to_list())
-    native_links = sorted(depset(transitive = native_links_transitive).to_list())
+    native_links = sorted(depset(artifacts, transitive = native_links_transitive).to_list())
     if ctx.attr.policy_mode == "exact":
         expected_native = sorted(ctx.attr.expected_native_targets)
         if native_targets != expected_native:
@@ -113,7 +146,21 @@ def _lean_assurance_main_impl(ctx):
             fail("lean_assurance_test '%s': native target inventory mismatch; missing=%s unexpected=%s" %
                  (ctx.label, missing, unexpected))
 
+    principals = _parse_names(ctx.attr.principal_theorems, "principal_theorems", "theorem name")
+    if ctx.attr.policy_mode == "exact":
+        types = _parse_names(ctx.attr.principal_theorem_types.keys(), "principal_theorem_types", "theorem name")
+        if sorted(principals.keys()) != sorted(types.keys()):
+            fail("principal_theorem_types keys must exactly match principal_theorems")
+
     prefixes = ctx.attr.module_prefixes if ctx.attr.module_prefixes else modules
+    audited = _parse_names(prefixes, "module_prefixes")
+    unaudited = _parse_names(ctx.attr.unaudited_module_prefixes, "unaudited_module_prefixes")
+    _parse_names(ctx.attr.allowed_extern_modules, "allowed_extern_modules")
+    for a in audited:
+        for b in unaudited:
+            if a[:len(b)] == b or b[:len(a)] == a:
+                fail("lean_assurance_test '%s': module_prefixes and unaudited_module_prefixes overlap: %s / %s" %
+                     (ctx.label, audited[a], unaudited[b]))
     config = json.encode(struct(
         target = ctx.attr.target_label,
         policy_mode = ctx.attr.policy_mode,
@@ -156,6 +203,7 @@ def _lean_assurance_main_impl(ctx):
 
 _lean_assurance_main = rule(
     implementation = _lean_assurance_main_impl,
+    toolchains = ["@rules_lean//lean:toolchain_type"],
     attrs = {
         "deps": attr.label_list(
             providers = [LeanInfo],
@@ -223,10 +271,16 @@ def _require_explicit(name, value):
     if value == None:
         fail("lean_assurance_test exact policy requires explicit `%s`" % name)
 
-def _prefixes_overlap(a, b):
-    # Module-name prefixes overlap when one is a (component-wise) prefix of
-    # the other: some module then matches both, making its scope ambiguous.
-    return a == b or a.startswith(b + ".") or b.startswith(a + ".")
+def _parse_names(values, field, kind = "module prefix"):
+    # Quoting affects spelling, not identity. «A».B and A.«B» denote
+    # the same name, whereas «A.B» is a single, distinct component.
+    names = {}
+    for value in values:
+        name = tuple(module_name_components(value, kind))
+        if name in names:
+            fail("duplicate %s '%s' in %s" % (kind, value, field))
+        names[name] = value
+    return names
 
 def lean_assurance_test(
         name,
@@ -305,19 +359,7 @@ def lean_assurance_test(
             fail("exact policy uses expected_extern_declarations, not allowed_extern_modules")
         if fail_on_unsafe != None:
             fail("exact policy uses expected_unsafe_constants, not fail_on_unsafe")
-        theorem_keys = sorted(principal_theorem_types.keys())
-        if sorted(principal_theorems) != theorem_keys:
-            fail("principal_theorem_types keys must exactly match principal_theorems")
         unaudited_module_prefixes = unaudited_module_prefixes if unaudited_module_prefixes != None else []
-        ambiguous = [
-            "%s / %s" % (audited, unaudited)
-            for audited in module_prefixes
-            for unaudited in unaudited_module_prefixes
-            if _prefixes_overlap(audited, unaudited)
-        ]
-        if ambiguous:
-            fail(("lean_assurance_test '%s': module_prefixes and unaudited_module_prefixes " +
-                  "overlap (ambiguous scope): %s") % (target, "; ".join(ambiguous)))
     else:
         supplied = [field for field, value in exact_values.items() if value != None]
         if unaudited_module_prefixes != None:
@@ -339,7 +381,6 @@ def lean_assurance_test(
         expected_native_targets = []
 
     for field, values in {
-        "principal_theorems": principal_theorems,
         "allowed_axioms": allowed_axioms,
         "module_prefixes": module_prefixes,
         "unaudited_module_prefixes": unaudited_module_prefixes,

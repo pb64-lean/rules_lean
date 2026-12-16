@@ -59,9 +59,12 @@ def _git_fetch(repository_ctx, url, rev, dest):
         full = repository_ctx.execute([git, "-C", dest, "fetch", "-q", "origin"])
         if full.return_code != 0:
             fail("git fetch failed for %s@%s:\n%s" % (url, rev, fetch.stderr + full.stderr))
-    co = repository_ctx.execute([git, "-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", rev])
+    co = repository_ctx.execute([git, "-C", dest, "checkout", "-q", "--detach", rev])
     if co.return_code != 0:
         fail("git checkout %s failed for %s:\n%s" % (rev, url, co.stderr))
+    head = repository_ctx.execute([git, "-C", dest, "rev-parse", "HEAD"])
+    if head.return_code != 0 or head.stdout.strip() != rev:
+        fail("git checkout for %s did not resolve to the locked commit %s" % (url, rev))
     repository_ctx.delete(dest + "/.git")
 
 def _lean_lake_hub_repository_impl(repository_ctx):
@@ -74,20 +77,33 @@ def _lean_lake_hub_repository_impl(repository_ctx):
     library_names = {}
     package_subdirs = {}
 
+    # Validate the whole lockfile before fetching anything. inputRev can record
+    # a branch or tag, but rev must identify the commit itself.
     for pkg in packages:
         if pkg.get("type") != "git":
             fail("lean.deps supports only git packages; '%s' is type '%s'." % (pkg.get("name"), pkg.get("type")))
         name = pkg["name"]
-        all_names.append(name)
+        if name in ["", ".", ".."] or "/" in name or name in package_subdirs:
+            fail("lean.deps invalid or duplicate package name %r" % name)
+        rev = pkg.get("rev")
+        if type(rev) != "string" or len(rev) != 40 or not all([c in "0123456789abcdef" for c in rev.lower().elems()]):
+            fail("lean.deps package %r requires a full 40-hex Git commit in rev, got %r" % (name, rev))
         subdir = pkg.get("subDir") or ""
+        if subdir.startswith("/") or ".." in subdir.split("/"):
+            fail("lean.deps package %r has a subDir outside its checkout: %r" % (name, subdir))
+        all_names.append(name)
         package_subdirs[name] = subdir
-        repository_ctx.report_progress("Fetching Lake package %s@%s" % (name, pkg["rev"]))
-        _git_fetch(repository_ctx, pkg["url"], pkg["rev"], "packages/" + name)
+
+    for pkg in packages:
+        name = pkg["name"]
+        rev = pkg["rev"].lower()
+        repository_ctx.report_progress("Fetching Lake package %s@%s" % (name, rev))
+        _git_fetch(repository_ctx, pkg["url"], rev, "packages/" + name)
 
         # Build every package's primary library :static (direct AND transitive), so
         # each package's static archive is available for downstream linking. Lake
         # orders the build (a package's dependencies are built first).
-        lib = _primary_lib(repository_ctx, name, subdir, repository_ctx.attr.libraries)
+        lib = _primary_lib(repository_ctx, name, package_subdirs[name], repository_ctx.attr.libraries)
         library_names[name] = lib
         build_targets.append(lib + ":static")
 
@@ -96,7 +112,7 @@ def _lean_lake_hub_repository_impl(repository_ctx):
         fail("lean.deps libraries contains package(s) absent from the manifest: %s" % unknown_overrides)
 
     # Copy the manifest and optional Lean version pin into the generated workspace.
-    # Builds use a synthesized path-only lakefile.
+    # The build action synthesizes a path-only lakefile and matching manifest.
     repository_ctx.file("lake-manifest.json", repository_ctx.read(manifest_path), executable = False)
 
     tc_attr = ""

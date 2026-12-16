@@ -20,6 +20,7 @@ LeanInfo = provider(
         "transitive_module_data": "depset of transitive module-system sidecar files (.ir, .ir.sig, .olean.private, .olean.server) that must travel with the oleans",
         "transitive_c_files": "depset of all transitive .c files",
         "transitive_o_files": "depset of all transitive .o files",
+        "lean_archives": "depset of archives generated solely from compiled Lean sources",
         "module_names": "list of module names provided by this target",
         "lean_path_entries": "depset of directories to add to LEAN_PATH",
         "transitive_import_dirs": "depset of directory File(s) (e.g. Lake-built package lib dirs) put on LEAN_PATH and added as action inputs, but not copied into the compile root",
@@ -42,6 +43,10 @@ LeanToolchainInfo = provider(
         "leanchecker": "The leanchecker executable (optional)",
         "lake": "The lake build tool / package manager executable (optional)",
         "lean_path": "Path to the Lean standard library oleans",
+        "stdlib_files": "depset of compiled standard library modules and sidecars",
+        "compiler_libraries": "depset of shared libraries used by the Lean toolchain drivers",
+        "bundled_cc_files": "depset of the bundled C compiler and its runtime files",
+        "lake_helpers": "depset of helper executables discovered by Lake in the toolchain's bin directory",
         "lean_src_path": "Path to the Lean standard library sources",
         "lean_include": "Path to Lean runtime headers",
         "lean_lib": "Path to Lean runtime libraries",
@@ -94,7 +99,7 @@ LeanAssuranceInfo = provider(
     },
 )
 
-def _merge_lean_info(deps, infos = []):
+def _merge_lean_info(deps, infos = [], archive = None):
     """Merge LeanInfo from multiple dependencies into combined depsets."""
     transitive_oleans = []
     transitive_ileans = []
@@ -103,6 +108,7 @@ def _merge_lean_info(deps, infos = []):
     transitive_module_data = []
     transitive_c_files = []
     transitive_o_files = []
+    lean_archives = []
     lean_path_entries = []
     transitive_import_dirs = []
 
@@ -119,6 +125,8 @@ def _merge_lean_info(deps, infos = []):
         transitive_module_data.append(info.transitive_module_data)
         transitive_c_files.append(info.transitive_c_files)
         transitive_o_files.append(info.transitive_o_files)
+        if hasattr(info, "lean_archives"):
+            lean_archives.append(info.lean_archives)
         lean_path_entries.append(info.lean_path_entries)
         transitive_import_dirs.append(info.transitive_import_dirs)
 
@@ -130,6 +138,7 @@ def _merge_lean_info(deps, infos = []):
         transitive_module_data = depset(transitive = transitive_module_data),
         transitive_c_files = depset(transitive = transitive_c_files),
         transitive_o_files = depset(transitive = transitive_o_files),
+        lean_archives = depset([archive] if archive else [], transitive = lean_archives),
         lean_path_entries = depset(transitive = lean_path_entries),
         transitive_import_dirs = depset(transitive = transitive_import_dirs),
     )

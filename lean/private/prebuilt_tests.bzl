@@ -89,7 +89,12 @@ def _prebuilt_provider_test_impl(ctx):
         asserts.true(env, "Fixture.ir.sig" in basenames)
         asserts.false(env, "Fixture.trace" in basenames)
         asserts.false(env, "Fixture.olean.hash" in basenames)
-    asserts.equals(env, 1, len(_actions_with_mnemonic(env, "LeanPrebuiltCCompile")))
+    native = _actions_with_mnemonic(env, "LeanPrebuiltCCompile")
+    asserts.equals(env, 1, len(native))
+    for action in native:
+        inputs = [file.basename for file in action.inputs.to_list()]
+        asserts.true(env, "libleanshared.so" in inputs)
+        asserts.true(env, "lean.h" in inputs)
     asserts.equals(env, 1, len(_actions_with_mnemonic(env, "CppArchive")))
 
     static_libraries = _static_libraries(target)

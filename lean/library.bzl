@@ -8,7 +8,7 @@ load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cpp_tool
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":providers.bzl", "LeanCExportInfo", "LeanInfo", "LeanLibraryInfo")
-load(":private/compile.bzl", "compile_lean_sources", "create_lean_cc_info", "create_static_library", "lean_runtime_linkopts", "lean_runtime_runfiles", "use_lean_static_runtime")
+load(":private/compile.bzl", "compile_lean_sources", "create_lean_cc_info", "create_static_library", "declare_lean_archive", "lean_runtime_linkopts", "lean_runtime_runfiles", "use_lean_static_runtime")
 
 def _compile_env(ctx):
     location_targets = ctx.attr.data + ctx.attr.compile_tools
@@ -64,12 +64,14 @@ def _lean_library_impl(ctx):
     
     # Compile all sources
     output_dir = ctx.label.name + ".lib"
+    static_lib = declare_lean_archive(ctx)
     compile_result = compile_lean_sources(
         ctx = ctx,
         toolchain = toolchain,
         srcs = ctx.files.srcs,
         deps = ctx.attr.deps,
         output_dir = output_dir,
+        archive = static_lib,
         emit_c = True,
         extra_inputs = ctx.files.data,
         extra_tools = ctx.files.compile_tools,
@@ -77,14 +79,13 @@ def _lean_library_impl(ctx):
     )
     
     # Create static library from object files
-    static_lib = None
-    if compile_result.o_files:
-        static_lib = create_static_library(
+    if static_lib:
+        create_static_library(
             ctx = ctx,
             cc_toolchain = cc_toolchain,
             feature_configuration = feature_configuration,
             o_files = compile_result.o_files,
-            output_name = ctx.label.name,
+            static_lib = static_lib,
         )
 
     header = _generate_export_header(ctx)
@@ -104,7 +105,9 @@ def _lean_library_impl(ctx):
     
     # Build providers
     default_outputs = compile_result.oleans + compile_result.ileans
-    if static_lib:
+    # CcInfo still requests the archive on demand when a native consumer
+    # needs module initializers. Import-only builds can skip leanc and ar.
+    if static_lib and ctx.attr.precompile:
         default_outputs.append(static_lib)
     if header:
         default_outputs.append(header)
@@ -171,7 +174,7 @@ lean_library = rule(
             default = "",
         ),
         "precompile": attr.bool(
-            doc = "Whether to precompile modules to native code.",
+            doc = "Build the native archive by default. If false, compile generated C only when needed for linking.",
             default = True,
         ),
         "data": attr.label_list(

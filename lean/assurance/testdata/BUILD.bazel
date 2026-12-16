@@ -1,7 +1,9 @@
 # rules_lean/lean/assurance/testdata/BUILD.bazel
 """In-repo demo and validation targets for lean_assurance_test."""
 
-load("//lean:defs.bzl", "lean_assurance_test", "lean_library")
+load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//lean:defs.bzl", "lean_assurance_test", "lean_library", "lean_test")
+load(":analysis_tests.bzl", "assurance_analysis_tests")
 
 package(default_visibility = ["//visibility:private"])
 
@@ -34,6 +36,68 @@ lean_assurance_test(
     expected_extern_declarations = {},
     expected_native_targets = [],
     deps = [":demo"],
+)
+
+lean_library(
+    name = "recursion",
+    srcs = ["Recursion.lean"],
+    strip_module_prefix = "lean/assurance/testdata",
+)
+
+# Only genuine partial wrappers replace their _unsafe_rec in the inventory.
+lean_assurance_test(
+    name = "recursion_assurance_test",
+    size = "small",
+    policy_mode = "exact",
+    principal_theorems = [],
+    principal_theorem_types = {},
+    allowed_axioms = [
+        "propext",
+        "Classical.choice",
+        "Quot.sound",
+    ],
+    module_prefixes = ["Recursion"],
+    expected_unsafe_constants = [],
+    expected_partial_definitions = [
+        "Routed.zeroNat._unsafe_rec",
+        "defaultFn._unsafe_rec",
+        "earlierArrow._unsafe_rec",
+        "earlierDefault._unsafe_rec",
+        "earlierExplicit._unsafe_rec",
+        "earlierFn._unsafe_rec",
+        "endless",
+        "endlessPred",
+        "endlessProof",
+        "goDown._unary._unsafe_rec",
+        "noCode._unsafe_rec",
+        "partialNoCode",
+        "partialOverride",
+        "partialProp",
+        "plainTotal._unsafe_rec",
+        "recursiveTheorem._unsafe_rec",
+        "thm._unsafe_rec",
+        "zeroNat._unsafe_rec",
+    ],
+    expected_opaque_constants = [
+        "Routed.zeroNat",
+        "defaultFn",
+        "earlierArrow",
+        "earlierDefault",
+        "earlierExplicit",
+        "earlierFn",
+        "noCode",
+        "totalOpaque",
+        "totalOpaque._sunfold",
+        "zeroNat",
+    ],
+    expected_implemented_by = {
+        "Routed.zeroNat": "Routed.zeroNat._unsafe_rec",
+        "partialOverride": "plainTotal",
+        "totalOverride": "plainTotal",
+    },
+    expected_extern_declarations = {},
+    expected_native_targets = [],
+    deps = [":recursion"],
 )
 
 lean_library(
@@ -110,10 +174,7 @@ lean_library(
     strip_module_prefix = "lean/assurance/testdata",
 )
 
-# Negative check: this target is expected to FAIL AT BUILD because Holey
-# contains a `sorry`, a disallowed axiom, and a use of that axiom.  This is an
-# automated negative fixture: it passes only while the audit still reports the
-# expected proof-hole violation.
+# The fixture passes only if the audit reports the proof hole.
 lean_assurance_test(
     name = "holey_assurance_test",
     size = "small",
@@ -136,3 +197,29 @@ lean_assurance_test(
     testonly_expected_failure = "dependency closure contains sorryAx",
     deps = [":holey"],
 )
+
+lean_library(
+    name = "framework_extra",
+    srcs = ["RulesLean/Assurance/Extra.lean"],
+    strip_module_prefix = "lean/assurance/testdata",
+)
+
+lean_test(
+    name = "negative_assurance_test",
+    size = "small",
+    srcs = ["Negative.lean"],
+    strip_module_prefix = "lean/assurance/testdata",
+    deps = [
+        ":demo",
+        ":framework_extra",
+        ":holey",
+        "//lean/assurance",
+    ],
+)
+
+cc_library(
+    name = "hidden",
+    srcs = ["hidden.c"],
+)
+
+assurance_analysis_tests()

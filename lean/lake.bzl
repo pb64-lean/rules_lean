@@ -16,7 +16,7 @@ module extension tag in `lean/extensions.bzl`.
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":providers.bzl", "LeanInfo")
-load(":private/compile.bzl", "lean_runtime_cc_info", "lean_runtime_runfiles", "use_lean_static_runtime")
+load(":private/compile.bzl", "lean_runtime_cc_info", "lean_runtime_runfiles", "leanc_inputs", "use_lean_static_runtime")
 
 _TOOLCHAIN_TYPE = "@rules_lean//lean:toolchain_type"
 
@@ -55,21 +55,26 @@ def _lean_lake_workspace_impl(ctx):
         static_libs[pkg] = a
         outputs.extend([d, a])
 
-    # Synthesize a root lakefile that requires every package by LOCAL PATH, so
-    # `lake build` uses the Bazel-fetched sources and never hits the network.
-    # Each package's own lakefile (read from its path) still supplies its config,
-    # and a path-required transitive dep is resolved locally (no re-fetch).
-    synthetic = 'name = "rules_lean_deps"\n\n' + "\n".join([
-        '[[require]]\nname = "{p}"\npath = ".lake/packages/{p}{subdir}"\n'.format(
-            p = p,
-            subdir = "/" + ctx.attr.package_subdirs[p] if ctx.attr.package_subdirs[p] else "",
-        )
-        for p in ctx.attr.packages
-    ])
+    # Without a root manifest Lake implicitly updates and can fetch omitted
+    # transitive dependencies. Lock every synthetic require to its staged path.
+    packages = []
+    requires = ['name = "rules_lean_deps"\n']
+    for pkg in ctx.attr.packages:
+        subdir = ctx.attr.package_subdirs[pkg]
+        path = ".lake/packages/" + pkg + ("/" + subdir if subdir else "")
+        packages.append({"name": pkg, "type": "path", "dir": path, "inherited": False})
+        requires.append("[[require]]\nname = %s\npath = %s\n" % (json.encode(pkg), json.encode(path)))
     lakefile_gen = ctx.actions.declare_file(ctx.label.name + ".lakefile.toml")
-    ctx.actions.write(lakefile_gen, synthetic)
+    ctx.actions.write(lakefile_gen, "\n".join(requires))
+    manifest_gen = ctx.actions.declare_file(ctx.label.name + ".lake-manifest.json")
+    ctx.actions.write(manifest_gen, json.encode({
+        "version": "1.3.0",
+        "name": "rules_lean_deps",
+        "packagesDir": ".lake/packages",
+        "packages": packages,
+    }))
 
-    setup_files = [lakefile_gen, ctx.file.manifest]
+    setup_files = [lakefile_gen, manifest_gen, ctx.file.manifest]
     copy_tc = ""
     if ctx.file.lean_toolchain_file:
         setup_files.append(ctx.file.lean_toolchain_file)
@@ -118,14 +123,16 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/.lake/packages"
 cp "{lakefile_gen}" "$W/lakefile.toml"
+cp "{manifest_gen}" "$W/lake-manifest.json"
 {copy_tc}
 cp -RL "{pkg_src_root}/." "$W/.lake/packages/"
 chmod -R u+w "$W"
 cd "$W"
-"{lake}" build {build_targets}
+"{lake}" --no-cache build {build_targets}
 {capture}
 '''.format(
         lakefile_gen = lakefile_gen.path,
+        manifest_gen = manifest_gen.path,
         copy_tc = copy_tc,
         pkg_src_root = pkg_src_root,
         lake = lake_exe,
@@ -133,13 +140,14 @@ cd "$W"
         capture = capture,
     )
 
-    tools = [t for t in [toolchain.lake, toolchain.lean, toolchain.leanc, toolchain.libleanshared] if t]
-
     ctx.actions.run_shell(
         command = command,
-        inputs = depset(direct = ctx.files.package_srcs + setup_files),
+        inputs = depset(
+            direct = ctx.files.package_srcs + setup_files,
+            transitive = [toolchain.stdlib_files, leanc_inputs(toolchain)],
+        ),
         outputs = outputs,
-        tools = tools,
+        tools = depset(direct = [toolchain.lake, toolchain.lean], transitive = [toolchain.lake_helpers]),
         # Lake and leanc invoke host tools such as git and cc.
         use_default_shell_env = True,
         mnemonic = "LakeBuild",

@@ -29,6 +29,7 @@ lean_library(
     name = "generated",
     testonly = True,
     srcs = [":generated_sources"],
+    precompile = False,
     strip_module_prefix = "tests/compile",
 )
 

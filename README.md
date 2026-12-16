@@ -58,10 +58,11 @@ when `url`, `sha256`, and `strip_prefix` are all provided. CI exercises
 v4.35.0 on linux-x86_64. All supported version and platform combinations are
 listed in `_LEAN4_RELEASES` in [`lean/repositories.bzl`](lean/repositories.bzl).
 
-Compile actions declare the toolchain's shared runtime library along with the
-`lean` and `leanc` launchers, because the launchers can be byte-identical
-across Lean releases. Replacing the toolchain therefore recompiles Lean
-sources instead of reusing outputs of the previous compiler.
+Lean compilation tracks the standard library modules and compiler libraries
+because the launchers can be byte-identical across Lean releases. C compilation
+and Lake builds also track runtime headers, bundled Clang and its LLVM
+libraries when present. Lake builds include the installation's helper
+executables, such as `leanir`, `llvm-ar` and `leantar`.
 
 A `nix_toolchain` keeps its realized output rooted through
 `.lean-toolchain-gc-root` in Bazel's generated repository. Removing that
@@ -109,6 +110,11 @@ lean_lsp_server(
 Dependencies may provide Lean compilation information, C/C++ linking
 information, or both. `lean_library` can also generate a C header with
 `hdrs_out` and `c_declarations` for functions exported by Lean code.
+
+By default, `lean_library` builds a native archive. With `precompile = False`,
+Lean still emits C alongside the compiled modules. Bazel defers C compilation
+and archiving until a native consumer needs them, so ordinary Lean imports
+and native linking both work.
 
 ### Language server
 
@@ -209,33 +215,39 @@ lean_assurance_test(
 )
 ```
 
-`policy_mode` must always be written explicitly; omitting it fails at load
-time. Exact mode is the supported policy. Every field is explicit: theorem
-names are definitionally checked against their declared types, and `unsafe`,
-`partial`, non-proof `opaque`, `@[implemented_by]`, `@[extern]`, and reachable
-native Bazel targets must match exactly. Both additions and removals fail. An
-extern descriptor has the canonical form `backend:kind:value` (for example,
-`c:standard:my_symbol`); multiple entries are joined by `|`. Private names are
-normalized to stable user-facing, module-qualified names; a normalization
-collision fails when the collided name is one the report states something
-about (an inventory entry or a violation). Collisions among unreported
-compiler-generated helpers — e.g. the hygienic `match_on_same_ctor` pair that
-`deriving BEq, DecidableEq` emit — are tolerated.
+`policy_mode` is required. Use `"exact"` to check the following conditions.
 
-Exact mode partitions the imported world at module granularity: every module in the
-transitive import closure of the audited environment must be covered by
-`module_prefixes` (audited by this target), `unaudited_module_prefixes`
-(explicitly declared out of scope), or the built-in toolchain
-allowlist (`Init`, `Std`, `Lean`, `Lake` — roots shipped inside the pinned
-Lean toolchain archive — plus `RulesLean.Assurance`, the audit framework
-itself). A module outside that partition fails the build with the offending
-module names; the fix is to extend `module_prefixes`, or to declare the
-modules in `unaudited_module_prefixes` when another audit or an explicit trust
-decision owns them. The rule records but cannot verify that another assurance
-target covers an unaudited prefix. The
-two prefix lists must not overlap (that would make a module's scope
-ambiguous), and only modules matching `module_prefixes` contribute to the
-inventories above.
+* Each theorem must occur exactly once in each of `principal_theorems` and
+  `principal_theorem_types`. Lean names such as `double_add` and `«double_add»`
+  count as the same name. The declared type must match up to definitional equality.
+  Its expected type must elaborate independently. Lean generalizes universes
+  such as `Type _` to rigid parameters. An unresolved term such as `_` or an
+  ambiguous implicit argument fails the audit.
+* The audit checks axiom permissions against the original Lean declaration
+  names. A private or macro-generated declaration with the same display name
+  as an allowed axiom gets no permission from that spelling. The audit
+  always rejects `sorryAx`.
+* The inventories of `unsafe`, `partial`, non-proof `opaque`, `@[implemented_by]`,
+  `@[extern]` and native targets must match in both directions. The native
+  inventory includes owners of merged linker inputs, even through custom
+  rules. It excludes archives produced from the audited Lean source closure
+  and the toolchain's own runtime inputs.
+* A `partial def` appears under its source name. Standalone partial
+  declarations must also be inventoried, even if named `_unsafe_rec`.
+* Every imported module must be covered by `module_prefixes` (audited here),
+  `unaudited_module_prefixes` (explicitly out of scope), the toolchain roots
+  `Init`, `Std`, `Lean`, `Lake`, or the exact framework module
+  `RulesLean.Assurance`. The rule cannot verify that another target covers
+  an unaudited prefix. An empty `module_prefixes` list selects the direct
+  dependencies' modules. Each prefix must be a nonempty Lean module name.
+  Quoting a component with `«»` preserves literal dots and spaces. The two
+  lists must be disjoint after parsing, so `Demo` overlaps `«Demo».Extra`.
+
+An extern descriptor has the form `backend:kind:value` (for example,
+`c:standard:my_symbol`). Join multiple entries with `|`. Reports normalize
+private names to stable module-qualified names. A collision fails if the
+name appears in an inventory or violation. Unreported compiler-generated
+helpers may share a display name.
 
 Every audit also defines `<name>_manifest`, which writes
 `<name>.assurance.txt` and `<name>.assurance.json` after a passing audit.
@@ -318,12 +330,16 @@ lean_library(
 )
 ```
 
-Only git packages in the Lake manifest are supported. A TOML package with
-exactly one `lean_lib` is discovered automatically. Packages using
-`lakefile.lean`, or TOML packages with zero or multiple libraries, require an
-explicit `libraries` entry. The selected static archive is captured by name;
-missing or ambiguous outputs fail instead of silently selecting an arbitrary
-archive or generating an empty one. Manifest `subDir` paths are honored.
+Each package in the manifest must specify a Git commit as a 40-digit
+hexadecimal `rev`. The build uses a path-only manifest for the fetched sources.
+If a package requires a dependency missing from the lockfile, Lake fails
+without fetching it.
+
+`lean.deps` discovers a single `lean_lib` in a TOML package automatically. Packages
+using `lakefile.lean` or TOML packages with zero or multiple libraries require
+an explicit `libraries` entry. The build captures the selected static archive
+by name and fails if it is missing or ambiguous. Manifest `subDir` paths are
+honored.
 
 After changing the lakefile, run `lake update` and commit the refreshed
 manifest. When `lean_toolchain` is supplied, its version is checked against the

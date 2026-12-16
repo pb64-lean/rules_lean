@@ -32,11 +32,12 @@ lean_toolchain(
     lean = "private/testdata/runtime_tool.sh",
     leanc = "private/testdata/runtime_tool.sh",
     lean_path = "lib/lean",
-    lean_include = "include",
+    lean_include = "private/testdata/include",
     lean_lib = "lib/lean",
     libleanshared = "private/testdata/libleanshared.so",
     libleanportable = "private/testdata/libleanportable.a",
     toolchain_root = "/opt/lean-runtime-test",
+    stdlib_files = [],
     version = "runtime-link-test",
 )
 

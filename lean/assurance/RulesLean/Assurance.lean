@@ -45,6 +45,22 @@ private def stringsField (j : Json) (field : String) : Except String (Array Stri
   | .error _ => .ok #[]
   | .ok v => fromJson? v
 
+-- String.toName returns the anonymous name on malformed input and removes
+-- component quotes. Check uniqueness only after converting to Lean names.
+private def parseNames (values : Array String) (field kind : String) : Except String (Array Name) := do
+  let mut names := #[]
+  for s in values do
+    let n := s.toName
+    if n.isAnonymous || n.components.any (fun c => !c.isStr || c.getString!.isEmpty) then
+      throw s!"invalid {kind} '{s}' in {field}"
+    if names.contains n then
+      throw s!"duplicate {kind} '{s}' in {field}"
+    names := names.push n
+  return names
+
+private def modulePrefixesField (j : Json) (field : String) : Except String (Array Name) := do
+  parseNames (← stringsField j field) field "module prefix"
+
 private def stringPairsField (j : Json) (field : String) : Except String (Array (String × String)) :=
   match j.getObjVal? field with
   | .error _ => .ok #[]
@@ -67,17 +83,55 @@ private def stringField (j : Json) (field dflt : String) : String :=
 private def boolField (j : Json) (field : String) (dflt : Bool) : Bool :=
   (j.getObjValAs? Bool field).toOption.getD dflt
 
+-- Json.parse overwrites repeated object keys. Walk both kinds of container
+-- so we can check each decoded key before insertion, delegating all string
+-- escapes, scalar values and whitespace to Lean's JSON parser.
+open Std.Internal.Parsec Std.Internal.Parsec.String in
+private partial def configJsonValue : Parser Json := do
+  match ← peek! with
+  | '{' =>
+    skip; ws
+    let mut obj : Std.TreeMap.Raw String Json := ∅
+    while (← peek!) != '}' do
+      unless obj.isEmpty do skipChar ','; ws
+      skipChar '"'
+      let key ← Json.Parser.str
+      if obj.contains key then fail s!"duplicate JSON object key '{key}'"
+      ws; skipChar ':'; ws
+      obj := obj.insert key (← configJsonValue)
+    skip; ws
+    return .obj obj
+  | '[' =>
+    skip; ws
+    let mut items := #[]
+    while (← peek!) != ']' do
+      unless items.isEmpty do skipChar ','; ws
+      items := items.push (← configJsonValue)
+    skip; ws
+    return .arr items
+  | _ => Json.Parser.anyCore
+
+open Std.Internal.Parsec Std.Internal.Parsec.String in
 def Config.parse (s : String) : Except String Config := do
-  let j ← Json.parse s
+  let j ← Parser.run (ws *> configJsonValue <* eof) s
+  let principals ← parseNames (← stringsField j "principal_theorems") "principal_theorems" "theorem name"
+  let types ← stringPairsField j "principal_theorem_types"
+  let typeNames ← parseNames (types.map (·.1)) "principal_theorem_types" "theorem name"
+  let audited ← modulePrefixesField j "module_prefixes"
+  let unaudited ← modulePrefixesField j "unaudited_module_prefixes"
+  for p in audited do
+    for q in unaudited do
+      if p.isPrefixOf q || q.isPrefixOf p then
+        throw s!"module_prefixes and unaudited_module_prefixes overlap: {p} / {q}"
   return {
     target := stringField j "target" ""
     policyMode := stringField j "policy_mode" "legacy"
-    principalTheorems := ← namesField j "principal_theorems"
-    principalTheoremTypes := ← nameStringPairsField j "principal_theorem_types"
+    principalTheorems := principals
+    principalTheoremTypes := typeNames.zip (types.map (·.2))
     allowedAxioms := ← namesField j "allowed_axioms"
-    allowedExternModules := ← namesField j "allowed_extern_modules"
-    modulePrefixes := ← namesField j "module_prefixes"
-    unauditedModulePrefixes := ← namesField j "unaudited_module_prefixes"
+    allowedExternModules := ← modulePrefixesField j "allowed_extern_modules"
+    modulePrefixes := audited
+    unauditedModulePrefixes := unaudited
     failOnUnsafe := boolField j "fail_on_unsafe" false
     expectedUnsafeConstants := ← namesField j "expected_unsafe_constants"
     expectedPartialDefinitions := ← namesField j "expected_partial_definitions"
@@ -125,7 +179,7 @@ private def kindName : ConstantInfo → String
   | .recInfo _ => "recursor"
 
 private def matchesAny (prefixes : Array Name) (n : Name) : Bool :=
-  prefixes.any fun p => p.isPrefixOf n
+  prefixes.any fun p => !p.isAnonymous && p.isPrefixOf n
 
 /-- Top-level module-name roots shipped inside the pinned Lean toolchain
 archive.  Exact mode's environment partition accepts these implicitly: their
@@ -139,14 +193,203 @@ private def toolchainModulePrefixes : Array Name := #[`Init, `Std, `Lean, `Lake]
 
 /-- The audit framework itself.  Every generated audit main imports this
 module, so the environment partition accepts it implicitly. -/
-private def frameworkModulePrefix : Name := `RulesLean.Assurance
+private def frameworkModule : Name := `RulesLean.Assurance
 
-private def isUnsafeRecCompanion : Name → Bool
-  | .str _ "_unsafe_rec" => true
-  | _ => false
+-- isProp, isClass? and structural recursion reset transparency internally
+-- (whnfD / withReducible). Keep type inspection independent of later attributes.
+-- During a .none body comparison, only reopen unfolding for type inference
+-- (.default and above). isDefEq also raises transparency to .implicit for
+-- implicit arguments, where unfolding the recursive implementation can loop.
+private def inspectType {α : Type} (check : MetaM α) (mode : Meta.TransparencyMode := .all) : MetaM α :=
+  let minMode := if mode == .none then .default else .reducible
+  Meta.withTransparency mode <| Meta.withFreshCache <|
+    Meta.withCanUnfoldPred (fun cfg _ => pure (!cfg.transparency.lt minMode)) check
 
-private def isPartialDef (env : Environment) (n : Name) (ci : ConstantInfo) : Bool :=
-  (ci matches .opaqueInfo _) && (env.find? (.str n "_unsafe_rec")).isSome
+/-- With a body like `:= 42` or a later `foo._unsafe_rec` (`decl.safe = true`), the opaque
+and partial are inventoried separately. LCNF compiles a bodyless `opaque foo` from a
+pre-existing partial `foo._unsafe_rec` (`decl.safe = false`). This matches `partial def`
+in the kernel and at runtime, so exact mode requires `foo` in `expected_partial_definitions`. -/
+private def isPartialWrapper (env : Environment) (owner : OpaqueVal) (impl : Name) : MetaM Bool := inspectType do
+  let stub ← Meta.lambdaTelescope owner.value fun xs body => do
+    if xs.size < owner.type.getNumHeadForalls then return false
+    Meta.letTelescope body fun insts body => do
+      unless body.isAppOfArity ``Inhabited.default 2 || body.isAppOfArity ``Classical.ofNonempty 2 do
+        return false
+      -- mkInhabitantFor keeps the used Inhabited.mk lets in parameter order.
+      let mut next := 0
+      for inst in insts do
+        let some val := (← inst.fvarId!.getDecl).value? | return false
+        unless val.isAppOfArity ``Inhabited.mk 2 do return false
+        let some i := xs.idxOf? val.appArg! | return false
+        if i < next then return false
+        next := i + 1
+      return true
+  unless stub do return false
+  Meta.forallTelescopeReducing owner.type (whnfType := true) fun xs result => do
+    if xs.isEmpty then return false
+    if let some decl := Compiler.LCNF.getDeclCore? env Compiler.LCNF.baseExt owner.name then
+      return !decl.safe
+    -- Failed compilation in a noncomputable section, type formers and proofs.
+    return isNoncomputable env impl || result.isSort || (← Meta.whnf (← Meta.inferType result)).isProp
+
+private def isRecCompanion (env : Environment) (owner impl : ConstantInfo) : MetaM Bool := do
+  let .defnInfo d := impl | return false
+  unless d.safety == .partial && d.hints == .opaque && !owner.isUnsafe && !owner.isPartial &&
+      !owner.all.any (fun n => isNoncomputable env n) &&
+      env.getModuleIdxFor? owner.name == env.getModuleIdxFor? impl.name &&
+      owner.levelParams == impl.levelParams &&
+      d.all == owner.all.map Compiler.mkUnsafeRecName &&
+      d.value.getUsedConstants.any d.all.contains do return false
+  -- Both start with the very same type, including binder names.
+  -- addNonRecAux can turn lets into haves only on the owner's type.
+  unless owner.type.equal impl.type do
+    unless owner.type.equal (← inspectType (Meta.letToHave impl.type)) do return false
+  -- addAndCompilePartialRec also runs for @[implemented_by] declarations.
+  -- That attribute is inventoried independently.
+  if !Meta.recExt.isTagged env owner.name then
+    let .opaqueInfo o := owner | return false
+    return ← isPartialWrapper env o impl.name
+
+  -- Replay addAndCompilePartialRec's renaming on the saved pre-definition.
+  let some body := ((Structural.eqnInfoExt.find? env owner.name).map (·.value) <|>
+      (WF.eqnInfoExt.find? env owner.name).map (·.value) <|>
+      (PartialFixpoint.eqnInfoExt.find? env owner.name).map (·.value)) |
+    -- A candidate that cannot reconstruct the proof stays in the inventory.
+    return (← observing? (proofCompanion d)).getD false
+  let expected := renameCalls body (owner.all.zip impl.all)
+  -- The equation generator can abstract nested proofs. Permit proof
+  -- irrelevance without unfolding any definitions.
+  inspectType (mode := .none) (Meta.isDefEq d.value expected)
+where
+  renameCalls (body : Expr) (names : List (Name × Name)) : Expr :=
+    body.replace fun e => do
+      let .const n us := e | none
+      return mkConst (← names.lookup n) us
+
+  -- Proof-valued instances and theorems are both thmDecls. Neither has saved
+  -- equation info or executable code. Compare the actual proof terms, since
+  -- isDefEq would accept every proof of the same proposition.
+  proofCompanion (candidate : DefinitionVal) : MetaM Bool := inspectType do
+    unless (← Meta.isProp owner.type) && (← findDeclarationRangesCore? owner.name).isSome do
+      return false  -- Packed helpers also have the recursion tag, but no source header.
+    if owner.isTheorem && (← Meta.isClass? owner.type).isNone then return false
+    let some value := owner.value? (allowOpaque := true) | return false
+    withoutModifyingEnv <| withoutModifyingState do
+      let fresh ← mkFreshUserName `assurance
+      let names := impl.all.map fun n => (n, fresh ++ n)
+      let mut group := #[]
+      for (n, declName) in names do
+        let d ← if n == candidate.name then pure candidate else getConstInfoDefn n
+        group := group.push { (default : PreDefinition) with
+          declName, kind := .theorem, levelParams := d.levelParams,
+          type := d.type, value := renameCalls d.value names }
+      let measures ← owner.all.toArray.mapM structuralMeasure?
+      if measures.all Option.isSome then
+        -- Theorem mode rebuilds the proof and its _f functional without generating code.
+        (structuralRecursion ({}, #[]) group measures).run'
+        let .thmInfo proof ← getConstInfo (fresh ++ impl.name) | return false
+        -- Inductive predicates use generated matchers instead of an _f helper.
+        -- Replay may generate a fresh matcher or reuse one from any module.
+        let replayEnv ← getEnv
+        let expand (e : Expr) (ns : List Name) :=
+          let helpers := ns.map (· ++ `_f)
+          Meta.deltaExpand e fun n => helpers.contains n || Meta.isMatcherCore replayEnv n
+        return (← expand proof.value proof.all) == (← expand value owner.all)
+      group.forM addAsAxiom
+      let perms ← getFixedParamPerms group
+      if group.size == 1 && (← matchesFixpoint value group[0]! perms.perms[0]!) then return true
+      matchesWF group perms
+
+  -- The major premise records the chosen structural argument, even when
+  -- more than one argument decreases. Mutual recursion can project the result.
+  structuralMeasure? (name : Name) : MetaM (Option TerminationMeasure) := do
+    let some value := (env.find? name).bind (·.value? (allowOpaque := true)) | return none
+    Meta.lambdaTelescope value fun xs body => Meta.letTelescope body fun _ body => do
+      let app := Meta.PProdN.stripProjs body.getAppFn
+      let .const n _ := app.getAppFn | return none
+      -- Lean 4.35 generates a theorem for a predicate's brecOn without the
+      -- auxiliary recursor tag. It has the same major premise position.
+      unless isBRecOnRecursor env n do
+        unless n == mkBRecOnName n.getPrefix do return none
+        unless ← Meta.isInductivePredicate n.getPrefix do return none
+      let some (.recInfo r) := env.find? (mkRecName n.getPrefix) | return none
+      let args := app.getAppArgs ++ body.getAppArgs
+      let some major := args[r.numParams + r.numMotives + r.numIndices]? | return none
+      unless xs.contains major do return none
+      return some { ref := .missing, structural := true, fn := ← Meta.mkLambdaFVars xs major }
+
+  -- partial_fixpoint stores the functional as the third argument to Order.fix.
+  -- Non-prefix fixed arguments cause an extra projection through owner.mutual.
+  matchesFixpoint (proof : Expr) (d : PreDefinition) (perm : FixedParamPerm) : MetaM Bool := do
+    let proof ← Meta.deltaExpand proof (· == owner.name ++ `mutual) (allowOpaque := true)
+    Meta.lambdaTelescope d.value fun xs body => do
+      let varying := perm.pickVarying xs
+      let fn := proof.beta xs
+      let fix := fn.getBoundedAppFn varying.size
+      unless fix.isAppOfArity ``Order.fix 4 && mkAppN fix varying == fn do return false
+      Meta.withLocalDeclD `f (fix.getArg! 0) fun f => do
+        let expected ← Meta.transform body fun e => do
+          if e.isAppOf d.declName then return .continue (mkAppN f (perm.pickVarying e.getAppArgs))
+          return .continue
+        return (← Meta.zetaReduce (← eraseRecAppSyntaxExpr ((fix.getArg! 2).beta (#[f] ++ varying))) (zetaDelta := false)).headBeta == (← Meta.zetaReduce expected (zetaDelta := false)).headBeta
+
+  -- Repack the candidate just as wfRecursion does. If Lean used a separate
+  -- _unary or _mutual, also check how each original calls the packed function.
+  matchesWF (group : Array PreDefinition) (perms : FixedParamPerms) : MetaM Bool := do
+    let varNamess ← group.mapIdxM fun i p => WF.varyingVarNames perms i p
+    if varNamess.any (·.isEmpty) then return false
+    let packer : Meta.ArgsPacker := { varNamess }
+    let unary ← withoutModifyingEnv do
+      let names := group.map (·.declName)
+      let defs ← group.mapM fun p => return { p with value := ← Meta.unfoldIfArgIsAppOf names 0 p.value }
+      WF.packMutual perms packer defs
+    let packed := WF.mutualName perms packer #[{ group[0]! with declName := owner.all.head! }]
+    let some stored := (← getConstInfo packed).value? true | return false
+    if unary.declName != group[0]!.declName then
+      let redirects ← WF.preDefsFromUnaryNonRec perms packer group unary
+      for redirect in redirects, name in owner.all do
+        let expected := renameCalls redirect.value [(unary.declName, packed)]
+        if (← getConstInfo name).value? true != some expected then return false
+      addAsAxiom unary
+    Meta.lambdaTelescope stored fun xs fix => do
+      unless xs.size == perms.numFixed &&
+          (fix.isAppOfArity ``WellFounded.Nat.fix 4 || fix.isAppOfArity ``WellFounded.fix 5) do
+        return false
+      Meta.lambdaBoundedTelescope fix.appArg! 2 fun args body => do
+        unless args.size == 2 do return false
+        let call := mkAppN (mkConst unary.declName (unary.levelParams.map mkLevelParam)) xs
+        let actual ← unpackWF body args[1]! call
+        let params := xs.push args[0]!
+        -- WF.preprocess can turn local proof lets into haves.
+        if actual == unary.value.beta params then return true
+        return actual == (← Meta.letToHave unary.value).beta params
+
+  -- Invert WF.mkFix. Each recursive call F y h gained a decreasing proof h,
+  -- and MatcherApp.addArg threaded F through dependent matches and casesOn.
+  unpackWF (body f call : Expr) : MetaM Expr :=
+    Core.transform body fun e => do
+      if e.getAppFn == f && e.getAppNumArgs ≥ 2 then
+        return .continue (mkAppN (mkApp call (e.getArg! 0)) (e.getAppArgs.extract 2))
+      let some m ← Meta.matchMatcherApp? e (alsoCasesOn := true) | return .continue
+      unless m.remaining[0]? == some f do return .continue
+      let motive ← dropRecBinder f m.discrs.size m.motive
+      let alts ← m.altNumParams.zipWithM (dropRecBinder f) m.alts
+      return .continue { m with motive, alts, remaining := m.remaining.extract 1 }.toExpr
+
+  dropRecBinder (f : Expr) : Nat → Expr → MetaM Expr
+    | n+1, .lam x t b bi => return .lam x t (← dropRecBinder f n b) bi
+    | 0, .lam _ _ b _ | 0, .forallE _ _ b _ => return b.instantiate1 f
+    | _, _ => throwError "expected a recursion binder"
+
+private def isPartialDef (env : Environment) (ci : ConstantInfo) : MetaM Bool := do
+  if ci matches .opaqueInfo _ then
+    -- Total recursive `opaque` declarations also get a companion.
+    if Meta.recExt.isTagged env ci.name then return false
+    let some impl := env.find? (Compiler.mkUnsafeRecName ci.name) | return false
+    return ← isRecCompanion env ci impl
+  unless ci.isPartial do return false
+  let some owner := Compiler.isUnsafeRecName? ci.name >>= env.find? | return true
+  return !(← isRecCompanion env owner ci)
 
 private def visibleName (cfg : Config) (env : Environment) (n : Name) : Name :=
   if cfg.policyMode != "exact" then
@@ -321,15 +564,62 @@ def renderReport (cfg : Config) (principals : Array PrincipalFinding)
     ]
   summary ++ "\n--- JSON ---\n" ++ json.pretty
 
+private def expectedTypeProblem? (ci : ConstantInfo) (text : String) : Term.TermElabM (Option String) := do
+  let stx ← match Parser.runParserCategory (← getEnv) `term text with
+    | .error msg => return some s!"expected type does not parse: {msg}"
+    | .ok stx => pure stx
+  let expected ← try
+    Term.withLevelNames (← Term.getLevelNames) <| Term.withoutAutoBoundImplicit <| Term.withoutErrToSorry do
+      -- The specification itself may name a type whose sort is now irreducible.
+      let expected ← Meta.withTransparency .all <| Term.withSynthesize <| Term.elabType stx
+      -- As in a Lean declaration, generalize universes (e.g. Type _) to
+      -- rigid parameters before looking at the theorem. A monomorphic type
+      -- cannot satisfy a specification quantified over all universes.
+      Term.levelMVarToParam (← instantiateMVars expected)
+  catch ex =>
+    return some s!"expected type does not elaborate: {← ex.toMessageData.toString}"
+  -- isDefEq can solve holes from the theorem itself. The specification
+  -- must stand on its own before comparison.
+  if expected.hasMVar then
+    return some s!"expected type contains unresolved metavariables: '{text}'"
+  let levels ← Meta.mkFreshLevelMVarsFor ci
+  let actual := ci.type.instantiateLevelParams ci.levelParams levels
+  unless ← inspectType (Meta.isDefEq actual expected) do
+    return some s!"type does not definitionally equal expected '{text}'"
+  return none
+
 def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
   let env ← getEnv
   let mut violations : Array String := #[]
   let allowed := cfg.allowedAxioms.filter (· != `sorryAx)
-  let isDisallowed : Name → Bool := fun ax =>
-    !allowed.contains ax && !allowed.contains (visibleName cfg env ax)
+  -- Never authorize an axiom by its display name: a private or hygienic
+  -- declaration can render exactly like a trusted kernel declaration.
+  let isDisallowed : Name → Bool := fun ax => !allowed.contains ax
+
+  -- A caller can construct Config directly. Preserve every type entry even
+  -- in an invalid configuration, so no earlier match can hide a later one.
+  let mut checks : Array (Name × Option String) := #[]
+  let mut seen : Std.HashSet Name := {}
+  for theoremName in cfg.principalTheorems do
+    if seen.contains theoremName then
+      violations := violations.push s!"duplicate theorem name '{theoremName}' in principal_theorems"
+      continue
+    seen := seen.insert theoremName
+    let types := cfg.principalTheoremTypes.filter (·.1 == theoremName)
+    if types.isEmpty then
+      checks := checks.push (theoremName, none)
+    else
+      if types.size > 1 then
+        violations := violations.push s!"duplicate theorem name '{theoremName}' in principal_theorem_types"
+      for (_, typeText) in types do
+        checks := checks.push (theoremName, some typeText)
+  for (key, typeText) in cfg.principalTheoremTypes do
+    unless seen.contains key do
+      violations := violations.push s!"unexpected theorem name '{key}' in principal_theorem_types"
+      checks := checks.push (key, some typeText)
 
   let mut principals : Array PrincipalFinding := #[]
-  for theoremName in cfg.principalTheorems do
+  for (theoremName, expectedType) in checks do
     match env.find? theoremName with
     | none =>
         principals := principals.push { name := theoremName, problems := #["not found in the environment"] }
@@ -339,19 +629,12 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
         let mut problems :=
           if bad.isEmpty then #[]
           else #[s!"axiom closure exceeds the allowed set: [{fmtNames bad}]"]
-        let expectedType := lookupNameString cfg.principalTheoremTypes theoremName
         if cfg.policyMode == "exact" then
           match expectedType with
           | none => problems := problems.push "no expected theorem type configured"
           | some typeText =>
-              match Parser.runParserCategory env `term typeText with
-              | .error error => problems := problems.push s!"expected type does not parse: {error}"
-              | .ok typeSyntax =>
-                  let elaborated ← Term.withoutAutoBoundImplicit <| Term.elabType typeSyntax
-                  let levels ← Meta.mkFreshLevelMVarsFor ci
-                  let actual := ci.type.instantiateLevelParams ci.levelParams levels
-                  unless ← Meta.isDefEq actual elaborated do
-                    problems := problems.push s!"type does not definitionally equal expected '{typeText}'"
+              if let some problem ← expectedTypeProblem? ci typeText then
+                problems := problems.push problem
         principals := principals.push {
           name := theoremName
           expectedType := expectedType
@@ -361,7 +644,7 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
     | some ci =>
         principals := principals.push {
           name := theoremName
-          expectedType := lookupNameString cfg.principalTheoremTypes theoremName
+          expectedType := expectedType
           problems := #[s!"is a {kindName ci}, not a theorem"]
         }
   for principal in principals do
@@ -398,13 +681,12 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
 
       if ci matches .axiomInfo _ then
         scan := { scan with declaredAxioms := scan.declaredAxioms.push (shown, !isDisallowed constantName) }
-      let partialDef := isPartialDef env constantName ci
-      if partialDef then
+      if ← isPartialDef env ci then
         scan := { scan with partials := scan.partials.push shown }
       else if ci matches .opaqueInfo _ then
-        unless ← Meta.isProp ci.type do
+        unless ← inspectType (Meta.isProp ci.type) do
           scan := { scan with opaques := scan.opaques.push shown }
-      if ci.isUnsafe && !isUnsafeRecCompanion constantName then
+      if ci.isUnsafe then
         scan := { scan with unsafeConsts := scan.unsafeConsts.push shown }
       if let some externData := getExternAttrData? env constantName then
         scan := { scan with externs := scan.externs.push {
@@ -413,9 +695,8 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
           descriptor := externDescriptor externData
           allowed := matchesAny cfg.allowedExternModules moduleName
         } }
-      if !partialDef && !isUnsafeRecCompanion constantName then
-        if let some impl := Compiler.getImplementedBy? env constantName then
-          scan := { scan with implementedBy := scan.implementedBy.push (shown, visibleName cfg env impl) }
+      if let some impl := Compiler.getImplementedBy? env constantName then
+        scan := { scan with implementedBy := scan.implementedBy.push (shown, visibleName cfg env impl) }
 
   if scan.modules.isEmpty then
     violations := violations.push s!"no imported module matches module_prefixes [{fmtNames cfg.modulePrefixes}]"
@@ -437,7 +718,7 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
       !matchesAny cfg.modulePrefixes moduleName &&
       !matchesAny cfg.unauditedModulePrefixes moduleName &&
       !matchesAny toolchainModulePrefixes moduleName &&
-      !frameworkModulePrefix.isPrefixOf moduleName
+      moduleName != frameworkModule
     unless uncovered.isEmpty do
       violations := violations.push <|
         s!"environment coverage: {uncovered.size} imported module(s) match neither " ++
