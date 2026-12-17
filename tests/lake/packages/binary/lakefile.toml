@@ -1,0 +1,3 @@
+name = "binary"
+[[lean_lib]]
+name = "Binary"

@@ -1,7 +1,14 @@
 load("@rules_lean//lean:defs.bzl", "lean_test")
+load("@rules_lean//lean:private/runtime_tests.bzl", "cadical_inputs_test")
 
 lean_test(
     name = "downloaded_toolchain_test",
     size = "small",
     srcs = ["Main.lean"],
+)
+
+cadical_inputs_test(
+    name = "cadical_inputs_test",
+    size = "small",
+    target_under_test = ":downloaded_toolchain_test",
 )

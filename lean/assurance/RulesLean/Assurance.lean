@@ -14,7 +14,7 @@ open Lean Elab
 
 structure Config where
   target : String := ""
-  policyMode : String := "legacy"
+  policyMode : String
   principalTheorems : Array Name := #[]
   principalTheoremTypes : Array (Name × String) := #[]
   allowedAxioms : Array Name := #[]
@@ -80,6 +80,10 @@ private def namePairsField (j : Json) (field : String) : Except String (Array (N
 private def stringField (j : Json) (field dflt : String) : String :=
   (j.getObjValAs? String field).toOption.getD dflt
 
+private def policyModeProblem? (mode : String) : Option String :=
+  if mode == "exact" || mode == "legacy" then none
+  else some s!"invalid policy_mode '{mode}', expected 'exact' or 'legacy'"
+
 private def boolField (j : Json) (field : String) (dflt : Bool) : Bool :=
   (j.getObjValAs? Bool field).toOption.getD dflt
 
@@ -123,9 +127,12 @@ def Config.parse (s : String) : Except String Config := do
     for q in unaudited do
       if p.isPrefixOf q || q.isPrefixOf p then
         throw s!"module_prefixes and unaudited_module_prefixes overlap: {p} / {q}"
+  let .ok policyMode := j.getObjValAs? String "policy_mode"
+    | throw "policy_mode must be an explicit string, 'exact' or 'legacy'"
+  if let some problem := policyModeProblem? policyMode then throw problem
   return {
     target := stringField j "target" ""
-    policyMode := stringField j "policy_mode" "legacy"
+    policyMode
     principalTheorems := principals
     principalTheoremTypes := typeNames.zip (types.map (·.2))
     allowedAxioms := ← namesField j "allowed_axioms"
@@ -205,32 +212,120 @@ private def inspectType {α : Type} (check : MetaM α) (mode : Meta.Transparency
   Meta.withTransparency mode <| Meta.withFreshCache <|
     Meta.withCanUnfoldPred (fun cfg _ => pure (!cfg.transparency.lt minMode)) check
 
-/-- With a body like `:= 42` or a later `foo._unsafe_rec` (`decl.safe = true`), the opaque
-and partial are inventoried separately. LCNF compiles a bodyless `opaque foo` from a
-pre-existing partial `foo._unsafe_rec` (`decl.safe = false`). This matches `partial def`
-in the kernel and at runtime, so exact mode requires `foo` in `expected_partial_definitions`. -/
-private def isPartialWrapper (env : Environment) (owner : OpaqueVal) (impl : Name) : MetaM Bool := inspectType do
-  let stub ← Meta.lambdaTelescope owner.value fun xs body => do
-    if xs.size < owner.type.getNumHeadForalls then return false
-    Meta.letTelescope body fun insts body => do
-      unless body.isAppOfArity ``Inhabited.default 2 || body.isAppOfArity ``Classical.ofNonempty 2 do
-        return false
-      -- mkInhabitantFor keeps the used Inhabited.mk lets in parameter order.
-      let mut next := 0
-      for inst in insts do
-        let some val := (← inst.fvarId!.getDecl).value? | return false
-        unless val.isAppOfArity ``Inhabited.mk 2 do return false
-        let some i := xs.idxOf? val.appArg! | return false
-        if i < next then return false
-        next := i + 1
-      return true
-  unless stub do return false
-  Meta.forallTelescopeReducing owner.type (whnfType := true) fun xs result => do
+-- mkAuxLemma can reuse another declaration's proof within this module.
+private def auxProof? (env : Environment) (owner name : Name) : MetaM (Option TheoremVal) := do
+  let .str _ suffix := name.eraseMacroScopes | return none
+  let some indices := suffix.dropPrefix? "_proof_" | return none
+  unless (indices.split '_').all (·.isNat) do return none
+  if env.getModuleIdxFor? name != env.getModuleIdxFor? owner || Meta.isInstanceCore env name ||
+      (← findDeclarationRangesCore? name).isSome then return none
+  let some (.thmInfo thm) := env.find? name | return none
+  return some thm
+
+-- Compare closed terms, preserving Lean's proof sharing even inside auxiliary theorem types.
+private partial def sameModuloAuxNames (env : Environment) (owner : Name)
+    (generatedAux? : Name → Option TheoremVal) (a b : Expr) :
+    StateT (Std.HashMap Name Name × NameSet) MetaM Bool := do
+  let same := sameModuloAuxNames env owner generatedAux?
+  match a, b with
+  | .const n us, .const n' us' =>
+    unless us == us' do return false
+    if let some prev := (← get).1[n]? then return prev == n'
+    let some gen := generatedAux? n | return n == n'
+    if (← get).2.contains n' then return false
+    let some saved ← auxProof? env owner n' | return false
+    unless gen.levelParams == saved.levelParams do return false
+    modify fun (fwd, used) => (fwd.insert n n', used.insert n')
+    return (← same gen.type saved.type) && (← same gen.value saved.value)
+  | .app f x, .app f' x' => return (← same f f') && (← same x x')
+  | .lam n t b bi, .lam n' t' b' bi'
+  | .forallE n t b bi, .forallE n' t' b' bi' =>
+    return n == n' && bi == bi' && (← same t t') && (← same b b')
+  | .letE n t v b nd, .letE n' t' v' b' nd' =>
+    return n == n' && nd == nd' && (← same t t') && (← same v v') && (← same b b')
+  | .mdata d b, .mdata d' b' => return d.entries == d'.entries && (← same b b')
+  | .proj n i b, .proj n' i' b' => return n == n' && i == i' && (← same b b')
+  | _, _ => return a.equal b
+
+-- Discover candidate instances in saved proofs. Replay checks the complete proof bodies.
+private partial def collectCandidates (env : Environment) (owner : Name) (e : Expr) :
+    StateT (NameSet × Array Name) MetaM Unit := do
+  for name in e.getUsedConstants do
+    if name == owner || name == ``Inhabited.default || name == ``Classical.ofNonempty ||
+        name == ``Inhabited.mk || (← get).1.contains name then continue
+    if let some aux ← auxProof? env owner name then
+      modify fun (seen, names) => (seen.insert name, names)
+      collectCandidates env owner aux.value
+    else
+      modify fun (seen, names) => (seen.insert name, names.push name)
+
+-- Preserve the order of equal-priority instances at each discrimination tree
+-- leaf. The name map alone doesn't retain that order.
+private def registeredCandidates (instances : Meta.Instances) (names : Array Name) :
+    Array Meta.InstanceEntry :=
+  let entries := names.filterMap instances.instanceNames.find?
+  if entries.size ≤ 1 then entries else
+    instances.discrTree.foldValues (init := #[]) fun acc entry =>
+      if entries.contains entry then acc.push entry else acc
+
+-- Restrict every synthesis step to instances evidenced by the saved stub.
+private def installStubInstances (env : Environment) (owner : Name) (value : Expr) : MetaM Unit := do
+  let (_, (_, names)) ← (collectCandidates env owner value).run ({}, #[])
+  let instances := Meta.instanceExtension.getState env
+  modifyEnv fun env => Meta.instanceExtension.modifyState env fun _ => {}
+  -- Keep Lean's original keys, priority, attribute kind and synthOrder.
+  for entry in registeredCandidates instances names do
+    Meta.instanceExtension.add entry .local
+  withOptions (Term.warn.classDefReducibility.set · false) <|
+      withOptions (Meta.synthInstance.checkSynthOrder.set · true) do
+    for name in names do
+      if instances.instanceNames.contains name then continue
+      -- An expired local instance must still pass registration at its generic type.
+      try
+        Meta.checkNonClassInstance (← mkConstWithLevelParams name)
+        Meta.addInstance name .local 1000
+      catch _ => continue
+  Meta.resetSynthInstanceCache
+
+/-- Fold a `mkInhabitantFor` stub only when base LCNF used the companion
+(`safe = false`) or a noncomputable companion, type former or proof lacks LCNF.
+External code and `@[implemented_by]` always prevent folding. -/
+private def isPartialWrapper (env : Environment) (owner : OpaqueVal)
+    (impl : DefinitionVal) : MetaM Bool := do
+  if (getExternAttrData? env owner.name).isSome || (Compiler.getImplementedBy? env owner.name).isSome then
+    return false
+  let matched ← withoutModifyingEnv <| withoutModifyingState <|
+      Meta.withLCtx {} {} <| Meta.withFreshCache <| Meta.withDefault do
+    installStubInstances env owner.name owner.value
+    -- addAndCompilePartial opens the original type, before addNonRec cleans up the owner's type.
+    let replay := Meta.forallTelescope impl.type fun xs type =>
+      Lean.Elab.mkInhabitantFor m!"failed to compile 'partial' definition `{owner.name}`" xs type
+    let expected ← replay <|> do
+      -- Later attributes can hide the result type or a saved parameter's type alias.
+      -- Only restore instance transparency for constant aliases, never indexed functions.
+      owner.value.forEach fun e => do
+        let .letE `inst (.app (.const ``Inhabited _) (.const name _)) .. := e | return
+        let some (.defnInfo d) := env.find? name | return
+        if d.type.isSort && d.value.isConst && !(← isReducible name) then
+          reducibilityExtraExt.add (name, .instanceReducible) .local
+      Meta.withFreshCache <| Meta.withTransparency .all replay
+    let expected ← instantiateMVars expected
+    if expected.hasMVar then return false
+    -- Match addNonRec's proof abstraction, sharing the cache only within this stub.
+    modifyEnv fun env => Meta.auxLemmasExt.modifyState env fun _ => {}
+    let abstracted ← withDeclNameForAuxNaming `_rules_lean_audit <| Meta.abstractNestedProofs expected
+    let tempEnv ← getEnv
+    let generatedAux? (name : Name) : Option TheoremVal := do
+      guard (env.find? name).isNone
+      let some (.thmInfo thm) := tempEnv.find? name | none
+      return thm
+    (sameModuloAuxNames env owner.name generatedAux? abstracted owner.value).run' ({}, {})
+  unless matched do return false
+  inspectType <| Meta.forallTelescopeReducing owner.type (whnfType := true) fun xs result => do
     if xs.isEmpty then return false
     if let some decl := Compiler.LCNF.getDeclCore? env Compiler.LCNF.baseExt owner.name then
-      return !decl.safe
-    -- Failed compilation in a noncomputable section, type formers and proofs.
-    return isNoncomputable env impl || result.isSort || (← Meta.whnf (← Meta.inferType result)).isProp
+      return !decl.safe && !(decl.value matches .extern _)
+    return isNoncomputable env impl.name || result.isSort || (← Meta.whnf (← Meta.inferType result)).isProp
 
 private def isRecCompanion (env : Environment) (owner impl : ConstantInfo) : MetaM Bool := do
   let .defnInfo d := impl | return false
@@ -240,15 +335,14 @@ private def isRecCompanion (env : Environment) (owner impl : ConstantInfo) : Met
       owner.levelParams == impl.levelParams &&
       d.all == owner.all.map Compiler.mkUnsafeRecName &&
       d.value.getUsedConstants.any d.all.contains do return false
-  -- Both start with the very same type, including binder names.
+  -- Proof abstraction changes only the value. Both declared types start identical.
   -- addNonRecAux can turn lets into haves only on the owner's type.
   unless owner.type.equal impl.type do
     unless owner.type.equal (← inspectType (Meta.letToHave impl.type)) do return false
-  -- addAndCompilePartialRec also runs for @[implemented_by] declarations.
-  -- That attribute is inventoried independently.
+
   if !Meta.recExt.isTagged env owner.name then
     let .opaqueInfo o := owner | return false
-    return ← isPartialWrapper env o impl.name
+    return (← observing? (isPartialWrapper env o d)).getD false
 
   -- Replay addAndCompilePartialRec's renaming on the saved pre-definition.
   let some body := ((Structural.eqnInfoExt.find? env owner.name).map (·.value) <|>
@@ -381,15 +475,19 @@ where
     | 0, .lam _ _ b _ | 0, .forallE _ _ b _ => return b.instantiate1 f
     | _, _ => throwError "expected a recursion binder"
 
-private def isPartialDef (env : Environment) (ci : ConstantInfo) : MetaM Bool := do
-  if ci matches .opaqueInfo _ then
-    -- Total recursive `opaque` declarations also get a companion.
-    if Meta.recExt.isTagged env ci.name then return false
-    let some impl := env.find? (Compiler.mkUnsafeRecName ci.name) | return false
-    return ← isRecCompanion env ci impl
-  unless ci.isPartial do return false
-  let some owner := Compiler.isUnsafeRecName? ci.name >>= env.find? | return true
-  return !(← isRecCompanion env owner ci)
+-- Classify each implementation once, independently of module declaration order.
+private def partialDefinitions (env : Environment) (idx : ModuleIdx) : MetaM NameSet := do
+  let mut partials : NameSet := {}
+  for impl in env.header.moduleData[idx]!.constants do
+    unless impl.isPartial do continue
+    if let some owner := Compiler.isUnsafeRecName? impl.name >>= env.find? then
+      if ← isRecCompanion env owner impl then
+        -- For total recursion, including recursive opaques, the companion is an internal helper.
+        unless Meta.recExt.isTagged env owner.name do
+          partials := partials.insert owner.name
+        continue
+    partials := partials.insert impl.name
+  return partials
 
 private def visibleName (cfg : Config) (env : Environment) (n : Name) : Name :=
   if cfg.policyMode != "exact" then
@@ -433,10 +531,34 @@ private def lookupNameString (entries : Array (Name × String)) (key : Name) : O
 private def lookupNameName (entries : Array (Name × Name)) (key : Name) : Option Name :=
   (entries.find? fun entry => entry.1 == key).map (·.2)
 
+-- Escape fields individually so an inline pattern cannot introduce another
+-- entry. A literal backslash must also be distinct from every escape.
+private def externField (s : String) (nameComponent := false) : String :=
+  s.foldl (fun acc c => match c with
+    | '\\' | ':' | '|' => (acc.push '\\').push c
+    | '.' | '?' | '#' => if nameComponent then (acc.push '\\').push c else acc.push c
+    | '\n' => acc ++ "\\n"
+    | '\x0d' => acc ++ "\\r"
+    | '\t' => acc ++ "\\t"
+    | _ =>
+      let n := c.toNat
+      if n < 32 || (127 ≤ n && n ≤ 159) then
+        (acc ++ "\\x").push (Nat.digitChar (n / 16)) |>.push (Nat.digitChar (n % 16))
+      else acc.push c) ""
+
+-- Name.toString can drop component quotes. Reserve bare dots for boundaries
+-- and bare # for numeric components. Only the anonymous name has no fields.
+private def externBackend (backend : Name) : String :=
+  String.intercalate "." <| backend.components.map fun
+    | .str _ "" => "\\e"
+    | .str _ s => externField s (nameComponent := true)
+    | .num _ i => s!"#{i}"
+    | .anonymous => unreachable!
+
 private def externEntryDescriptor : ExternEntry → String
-  | .adhoc backend => s!"{backend}:adhoc"
-  | .inline backend pattern => s!"{backend}:inline:{pattern}"
-  | .standard backend symbol => s!"{backend}:standard:{symbol}"
+  | .adhoc backend => s!"{externBackend backend}:adhoc"
+  | .inline backend pattern => s!"{externBackend backend}:inline:{externField pattern}"
+  | .standard backend symbol => s!"{externBackend backend}:standard:{externField symbol}"
   | .opaque => "all:opaque"
 
 private def externDescriptor (data : ExternAttrData) : String :=
@@ -589,6 +711,8 @@ private def expectedTypeProblem? (ci : ConstantInfo) (text : String) : Term.Term
   return none
 
 def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
+  if let some problem := policyModeProblem? cfg.policyMode then
+    return (renderReport cfg #[] {} #[problem], #[problem])
   let env ← getEnv
   let mut violations : Array String := #[]
   let allowed := cfg.allowedAxioms.filter (· != `sorryAx)
@@ -661,6 +785,7 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
     unless matchesAny cfg.modulePrefixes moduleName do
       continue
     scan := { scan with modules := scan.modules.push moduleName }
+    let partials ← partialDefinitions env i
     for constantName in moduleData[i]!.constNames do
       let some ci := env.find? constantName | continue
       let shown := visibleName cfg env constantName
@@ -681,7 +806,7 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
 
       if ci matches .axiomInfo _ then
         scan := { scan with declaredAxioms := scan.declaredAxioms.push (shown, !isDisallowed constantName) }
-      if ← isPartialDef env ci then
+      if partials.contains constantName then
         scan := { scan with partials := scan.partials.push shown }
       else if ci matches .opaqueInfo _ then
         unless ← inspectType (Meta.isProp ci.type) do
@@ -754,6 +879,11 @@ def runAudit (cfg : Config) : Term.TermElabM (String × Array String) := do
     violations := violations ++ nameMapViolations "implemented_by declarations" cfg.expectedImplementedBy scan.implementedBy
     let actualExterns := scan.externs.map fun finding => (finding.name, finding.descriptor)
     violations := violations ++ stringMapViolations "extern declarations" cfg.expectedExternDeclarations actualExterns
+    let expected := cfg.expectedNativeTargets.qsort (· < ·)
+    let actual := cfg.actualNativeTargets.qsort (· < ·)
+    if expected != actual then
+      violations := violations.push
+        s!"native target inventory mismatch: expected [{fmtStrings expected}], got [{fmtStrings actual}]"
   else
     if cfg.failOnUnsafe then
       for constant in scan.unsafeConsts do

@@ -320,8 +320,8 @@
     },
     "@@rules_lean+//lean:extensions.bzl%lean": {
       "general": {
-        "bzlTransitiveDigest": "Nc4sTS2xxDYjEi2y/DLAyUTNfGMIu0VPT1wupiClfWk=",
-        "usagesDigest": "aN/+VajBNARfGa5UnVluBjTTEUrEipCMY9lf/aEwZZw=",
+        "bzlTransitiveDigest": "UOokcPcOR4nfwpBM/tgP6D/I9RcBhRmM+LdfIBiEKb4=",
+        "usagesDigest": "NjyrorXFXwO7zSlsdEBkOhb3wybtgpvBnrWIigbY1EI=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
         "envVariables": {},
@@ -347,6 +347,17 @@
               "libraries": {
                 "binary": "Binary",
                 "protobuf": "Protobuf"
+              }
+            }
+          },
+          "alias_deps": {
+            "repoRuleId": "@@rules_lean+//lean:lake_repositories.bzl%lean_lake_hub_repository",
+            "attributes": {
+              "manifest": "@@//:alias/lake-manifest.json",
+              "lakefile": "@@//:alias/lakefile.lean",
+              "lean_toolchain": "@@//:lean-toolchain",
+              "libraries": {
+                "Â«foo.barÂ»": "Binary"
               }
             }
           }

@@ -31,6 +31,7 @@ LeanGeneratedSourceInfo = provider(
     doc = "Marks an action-owning code-generation target that directly emits Lean source files.",
     fields = {
         "lean_srcs": "depset of directly generated .lean File objects; implementing rules also expose these files as OutputGroupInfo.lean_srcs",
+        "include_dep_sources": "Optional bool to stage dependency sources alongside imported oleans during elaboration",
         "module_deps": "Optional complete dict of generated source File to its directly imported generated source Files, enabling one compilation action per module",
     },
 )
@@ -45,6 +46,7 @@ LeanToolchainInfo = provider(
         "lean_path": "Path to the Lean standard library oleans",
         "stdlib_files": "depset of compiled standard library modules and sidecars",
         "compiler_libraries": "depset of shared libraries used by the Lean toolchain drivers",
+        "cadical_files": "Optional depset of CaDiCaL and its shared libraries for bv_decide",
         "bundled_cc_files": "depset of the bundled C compiler and its runtime files",
         "lake_helpers": "depset of helper executables discovered by Lake in the toolchain's bin directory",
         "lean_src_path": "Path to the Lean standard library sources",

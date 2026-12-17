@@ -37,6 +37,7 @@ def _lean_toolchain_impl(ctx):
         lean_path = ctx.attr.lean_path,
         stdlib_files = depset(ctx.files.stdlib_files),
         compiler_libraries = depset([ctx.file.libleanshared] + ctx.files.compiler_libraries),
+        cadical_files = depset(ctx.files.cadical_files),
         bundled_cc_files = depset(ctx.files.bundled_cc_files),
         lake_helpers = depset(ctx.files.lake_helpers),
         lean_src_path = ctx.attr.lean_src_path,
@@ -97,6 +98,11 @@ _lean_toolchain = rule(
         "compiler_libraries": attr.label_list(
             doc = "Shared libraries loaded by lean, lake and leanc.",
             allow_files = True,
+        ),
+        "cadical_files": attr.label_list(
+            doc = "CaDiCaL and its bundled shared libraries for bv_decide.",
+            allow_files = True,
+            cfg = "exec",
         ),
         "bundled_cc_files": attr.label_list(
             doc = "The bundled C compiler, shared libraries and Clang resources, when present.",
@@ -159,6 +165,7 @@ def lean_toolchain(
         runtime_headers = None,
         bundled_cc_files = None,
         lake_helpers = None,
+        cadical_files = None,
         **kwargs):
     """Declare a toolchain, including the files read through its search paths.
 
@@ -183,6 +190,15 @@ def lean_toolchain(
             "lib/*.dylib",
             "lib/clang/**",
         ], allow_empty = True)
+    # bv_decide invokes CaDiCaL next to lean. On Linux the release binary
+    # resolves these libraries relative to its own path, outside lib/lean/.
+    if cadical_files == None:
+        cadical_files = native.glob([
+            "bin/cadical",
+            "lib/libc++.so*",
+            "lib/libc++abi.so*",
+            "lib/libunwind.so*",
+        ], allow_empty = True)
     # Lake finds leanir, llvm-ar, leantar and platform-specific wrappers in bin/.
     if lake_helpers == None:
         lake_helpers = native.glob(["bin/*"], allow_empty = True)
@@ -192,6 +208,7 @@ def lean_toolchain(
         lean_lib = lean_lib,
         # Lean distributions can split the compiler across several libraries.
         compiler_libraries = native.glob([lean_lib + "/*.so", lean_lib + "/*.so.*", lean_lib + "/*.dylib"], allow_empty = True),
+        cadical_files = cadical_files,
         bundled_cc_files = bundled_cc_files,
         lake_helpers = lake_helpers,
         lean_include = lean_include,

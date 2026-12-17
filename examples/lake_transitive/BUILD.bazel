@@ -20,3 +20,10 @@ lean_test(
     size = "small",
     deps = [":uses_protobuf"],
 )
+
+lean_test(
+    name = "alias_test",
+    size = "small",
+    srcs = ["AliasTest.lean"],
+    deps = ["@alias_deps//foo.bar"],
+)

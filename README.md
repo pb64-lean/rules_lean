@@ -43,6 +43,9 @@ protocol upgrade, and signal selector patches, select
 "@rules_lean//nix:patches/0003-signal-selector.patch",
 ```
 
+On Linux, `nix-build nix/test-http.nix --no-out-link` builds this optional
+toolchain and runs the HTTP and signal regressions included in the patches.
+
 For a local installation, register
 `lean.local_toolchain(name = "lean4", expected_version = "4.35.0")`. Supply an
 absolute `lean_home` to select the installation directory. By default the tag
@@ -59,10 +62,12 @@ v4.35.0 on linux-x86_64. All supported version and platform combinations are
 listed in `_LEAN4_RELEASES` in [`lean/repositories.bzl`](lean/repositories.bzl).
 
 Lean compilation tracks the standard library modules and compiler libraries
-because the launchers can be byte-identical across Lean releases. C compilation
-and Lake builds also track runtime headers, bundled Clang and its LLVM
-libraries when present. Lake builds include the installation's helper
-executables, such as `leanir`, `llvm-ar` and `leantar`.
+because the launchers can be byte-identical across Lean releases. It also
+includes CaDiCaL and its bundled shared libraries for `bv_decide` when present.
+C compilation and Lake builds track runtime headers, bundled Clang and its LLVM
+libraries when present.
+Lake builds include the installation's helper executables, such as `leanir`,
+`llvm-ar` and `leantar`.
 
 A `nix_toolchain` keeps its realized output rooted through
 `.lean-toolchain-gc-root` in Bazel's generated repository. Removing that
@@ -110,6 +115,10 @@ lean_lsp_server(
 Dependencies may provide Lean compilation information, C/C++ linking
 information, or both. `lean_library` can also generate a C header with
 `hdrs_out` and `c_declarations` for functions exported by Lean code.
+
+Files in a library's `data` are available during compilation and in the runfiles
+of dependent binaries and tests. Executables listed in `compile_tools` bring
+their own runfiles into the compilation sandbox.
 
 By default, `lean_library` builds a native archive. With `precompile = False`,
 Lean still emits C alongside the compiled modules. Bazel defers C compilation
@@ -232,8 +241,18 @@ lean_assurance_test(
   inventory includes owners of merged linker inputs, even through custom
   rules. It excludes archives produced from the audited Lean source closure
   and the toolchain's own runtime inputs.
-* A `partial def` appears under its source name. Standalone partial
-  declarations must also be inventoried, even if named `_unsafe_rec`.
+* A `partial def` normally appears under its declared name. The audit matches
+  the wrapper's kernel value and its `_unsafe_rec` companion in the imported
+  environment. When base LCNF is available, the audit also checks that Lean
+  compiled the wrapper using that companion. If Lean's auxiliary proof
+  cache reuses an unrelated proof for the inhabitant witness, exact mode
+  conservatively lists the wrapper under `opaque` and its `._unsafe_rec`
+  companion under `partial`. A bodyless `opaque` with the same compiled
+  representation also counts as partial. If the wrapper has
+  `@[extern]` or `@[implemented_by]`, the audit lists the wrapper and its
+  companion separately. A total recursive `opaque` stays opaque, and its
+  compiler helper is omitted. Standalone partial declarations must be
+  inventoried even if named `_unsafe_rec`.
 * Every imported module must be covered by `module_prefixes` (audited here),
   `unaudited_module_prefixes` (explicitly out of scope), the toolchain roots
   `Init`, `Std`, `Lean`, `Lake`, or the exact framework module
@@ -244,10 +263,17 @@ lean_assurance_test(
   lists must be disjoint after parsing, so `Demo` overlaps `«Demo».Extra`.
 
 An extern descriptor has the form `backend:kind:value` (for example,
-`c:standard:my_symbol`). Join multiple entries with `|`. Reports normalize
-private names to stable module-qualified names. A collision fails if the
-name appears in an inventory or violation. Unreported compiler-generated
-helpers may share a display name.
+`c:standard:my_symbol`). Join multiple entries with `|`. Within a field, escape
+`\`, `:` and `|` as `\\`, `\:` and `\|`. Encode newline, carriage return and tab as
+`\n`, `\r` and `\t`, and other control characters as `\xHH`. Separate backend
+name components with dots. Within a component, escape `.`, `?` and `#` as
+`\.`, `\?` and `\#`. Write an empty string component as `\e` and a numeric
+component as `#` followed by its decimal digits. Use a raw Starlark string
+or double the backslashes in a BUILD file.
+
+Reports normalize private names to stable module-qualified names. A collision
+fails if the name appears in an inventory or violation. Unreported
+compiler-generated helpers may share a display name.
 
 Every audit also defines `<name>_manifest`, which writes
 `<name>.assurance.txt` and `<name>.assurance.json` after a passing audit.
@@ -337,9 +363,15 @@ without fetching it.
 
 `lean.deps` discovers a single `lean_lib` in a TOML package automatically. Packages
 using `lakefile.lean` or TOML packages with zero or multiple libraries require
-an explicit `libraries` entry. The build captures the selected static archive
-by name and fails if it is missing or ambiguous. Manifest `subDir` paths are
-honored.
+an explicit `libraries` entry. Its key can use the manifest spelling
+(`«foo.bar»`) or the Bazel package name (`foo.bar`). Specify each package
+only once. The build honors manifest `subDir` paths and
+queries Lake for each selected library's `:static` path. Lake uses the declared
+package name even when a dependency has an alias. Keep guillemets around
+library names such as `«foo.bar»` to preserve a single dotted component.
+Bazel queries each package's direct `:deps`, rejects cycles and passes archives
+to the linker in topological order, with each package before its dependencies.
+On Linux, the linker also searches the archives as a group.
 
 After changing the lakefile, run `lake update` and commit the refreshed
 manifest. When `lean_toolchain` is supplied, its version is checked against the
@@ -403,14 +435,19 @@ materialization. Configured targets still use normal Bazel toolchain resolution
 and fail the prebuilt version check if a different version is active, so only
 one Lean version should be registered for a given target configuration.
 
-`module_roots` contains dotted Lean module names. The official cache command is
-asked for those roots and their transitive import closure, and each requested
-root must materialize a complete `.olean`, `.ilean`, IR/module-sidecar, and
-generated-C family. The cache client is first bootstrapped from the pinned
-checkout; all outputs from that helper build are discarded before the copied
-client materializes the official closure, so helper modules are never exposed
-as Mathlib dependencies. Cache command failures and incomplete transitive
-module families fail closed by default. Setting `allow_source_fallback = True`
+`module_roots` contains dotted Lean module names. The official cache command
+fetches those roots and their transitive imports. Every materialized module
+must include its `.olean` and generated C file. The `.ilean`, `.ir`, `.ir.sig`,
+`.olean.private` and `.olean.server` sidecars must be nonempty regular files.
+The selected Lean executable follows imports recorded in
+the `.olean` files to check for missing transitive dependencies, using only the
+materialized directories and its standard library.
+
+The rule bootstraps the cache client from the pinned checkout and discards
+the helper build outputs before the copied client downloads the official
+closure. This keeps helper modules out of the Mathlib dependency.
+Cache command failures and incomplete transitive module families fail closed
+by default. Setting `allow_source_fallback = True`
 explicitly permits the same pinned, root-scoped library closure to be built from
 source, which can be substantially more expensive.
 

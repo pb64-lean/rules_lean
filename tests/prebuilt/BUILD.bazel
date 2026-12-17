@@ -1,5 +1,14 @@
 """Analysis coverage for prebuilt Lean cache libraries."""
 
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//lean:mathlib_repositories.bzl", "MATHLIB_SIDECAR_QUERY")
 load("//lean:private/prebuilt_tests.bzl", "prebuilt_test_suite")
 
 prebuilt_test_suite(name = "prebuilt_analysis_tests")
+
+sh_test(
+    name = "mathlib_sidecars_test",
+    size = "small",
+    srcs = ["mathlib_sidecars_test.sh"],
+    args = MATHLIB_SIDECAR_QUERY,
+)

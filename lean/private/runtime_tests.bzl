@@ -1,6 +1,7 @@
 """Focused analysis tests for Lean runtime link selection."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//lean:providers.bzl", "LeanToolchainInfo")
 load("//lean:test.bzl", "lean_test")
 load(
     "//lean:repositories.bzl",
@@ -10,6 +11,7 @@ load(
 )
 load(
     "//lean:private/compile.bzl",
+    "compile_lean_sources",
     "lean_runtime_inputs",
     "lean_runtime_linkopts",
     "lean_runtime_runfiles",
@@ -261,6 +263,42 @@ def _repository_template_test_impl(ctx):
 
 _repository_template_test = unittest.make(_repository_template_test_impl)
 
+def _custom_toolchain_test_impl(ctx):
+    env = unittest.begin(ctx)
+    # A third-party provider predating cadical_files must still be usable.
+    toolchain = LeanToolchainInfo(
+        lean = ctx.file.lean,
+        lean_path = "lib/lean",
+        stdlib_files = depset(),
+        compiler_libraries = depset(),
+    )
+    result = compile_lean_sources(ctx, toolchain, ctx.files.srcs, [], ctx.label.name + ".lib", emit_c = False)
+    asserts.equals(env, 1, len(result.oleans))
+    return unittest.end(env)
+
+_custom_toolchain_test = unittest.make(
+    _custom_toolchain_test_impl,
+    attrs = {
+        "lean": attr.label(allow_single_file = True),
+        "srcs": attr.label_list(allow_files = [".lean"]),
+    },
+)
+
+def _cadical_inputs_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "LeanCompile"]
+    asserts.equals(env, 1, len(actions))
+    for action in actions:
+        inputs = [file.basename for file in action.inputs.to_list()]
+        asserts.true(env, "cadical" in inputs)
+        if "libleanshared.so" in inputs:
+            for library in ["libc++", "libc++abi", "libunwind"]:
+                for suffix in [".so", ".so.1", ".so.1.0"]:
+                    asserts.true(env, library + suffix in inputs, "missing CaDiCaL dependency " + library + suffix)
+    return analysistest.end(env)
+
+cadical_inputs_test = analysistest.make(_cadical_inputs_test_impl)
+
 def _test_environment_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -309,6 +347,12 @@ def runtime_link_test_suite(name):
         name = name + "_repository_template_test",
         size = "small",
     )
+    _custom_toolchain_test(
+        name = name + "_custom_toolchain_test",
+        size = "small",
+        lean = "private/testdata/lean",
+        srcs = ["private/testdata/PortableRuntimeSupport.lean"],
+    )
     _missing_static_runtime_test(
         name = name + "_missing_static_test",
         size = "small",
@@ -355,6 +399,7 @@ def runtime_link_test_suite(name):
             name + "_shared_test",
             name + "_static_test",
             name + "_repository_template_test",
+            name + "_custom_toolchain_test",
             name + "_missing_static_test",
             name + "_archive_tool_test",
             name + "_branched_shared_cc_test",

@@ -12,7 +12,7 @@ resolve_path() {
     esac
   done
 
-  directory="$(CDPATH= cd -P "$(dirname "${path}")" && pwd)"
+  directory="$(CDPATH='' cd -P "$(dirname "${path}")" && pwd)"
   printf '%s/%s\n' "${directory}" "$(basename "${path}")"
 }
 

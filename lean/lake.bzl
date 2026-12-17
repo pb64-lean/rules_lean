@@ -5,7 +5,7 @@ Lean packages are *source* that must be compiled, and Lean's compile order is
 dynamic (discovered from `import`s) while lakefiles are Turing-complete. Rather
 than re-model each package's internal build graph in Bazel, we delegate the build
 to Lake: `lean_lake_workspace` assembles the Bazel-fetched dependency sources into
-a Lake workspace and runs `lake build` once (Lake owns ordering), and per-package
+a Lake workspace and builds the selected libraries together, and per-package
 `lean_lake_library` targets expose the results (oleans on LEAN_PATH + static libs)
 so first-party `lean_library` / `lean_binary` can depend on them.
 
@@ -13,20 +13,23 @@ See `lean/lake_repositories.bzl` (fetch + BUILD generation) and the `lean.deps`
 module extension tag in `lean/extensions.bzl`.
 """
 
+load("@bazel_skylib//lib:shell.bzl", "shell")
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":providers.bzl", "LeanInfo")
 load(":private/compile.bzl", "lean_runtime_cc_info", "lean_runtime_runfiles", "leanc_inputs", "use_lean_static_runtime")
+load(":private/lake_names.bzl", "lake_manifest_name", "lake_output_name", "lake_package_name")
 
 _TOOLCHAIN_TYPE = "@rules_lean//lean:toolchain_type"
 
 LakeWorkspaceInfo = provider(
-    doc = "Outputs of a single whole-closure `lake build`.",
+    doc = "Outputs of a single whole-closure Lake build.",
     fields = {
         "lib_dirs": "dict mapping package name -> TreeArtifact of its oleans (the LEAN_PATH dir)",
         "static_libs": "dict mapping package name -> its static archive File",
         "all_lib_dirs": "list of every package's olean dir (the import closure)",
         "all_static_libs": "list of every package's static archive (the link closure)",
+        "archive_order": "compiler response file listing archives in dependent-first order",
     },
 )
 
@@ -47,10 +50,22 @@ def _lean_lake_workspace_impl(ctx):
     # Per package: the oleans dir (for LEAN_PATH) and the static archive (for linking).
     lib_dirs = {}
     static_libs = {}
-    outputs = []
-    for pkg in ctx.attr.packages:
-        d = ctx.actions.declare_directory("lake/" + ctx.label.name + "/" + pkg)
-        a = ctx.actions.declare_file("lake/" + ctx.label.name + "/" + pkg + ".a")
+    archive_order = ctx.actions.declare_file(ctx.label.name + ".lake.rsp")
+    outputs = [archive_order]
+
+    # Lake requires a structured Name, while its paths and :deps output use
+    # the unescaped spelling. A single component «foo.bar» differs from foo.bar.
+    lake_names = {lake_package_name(n): lake_manifest_name(n) for n in ctx.attr.packages}
+    if len(lake_names) != len(ctx.attr.packages):
+        fail("Lake packages must have distinct on-disk names: %s" % ctx.attr.packages)
+    package_names = sorted(lake_names)
+    output_root = "lake/" + ctx.label.name
+    stems = {pkg: lake_output_name(pkg) for pkg in package_names}
+    for pkg in package_names:
+        if pkg in ["", ".", ".."] or "/" in pkg:
+            fail("Invalid Lake package directory %r" % pkg)
+        d = ctx.actions.declare_directory(output_root + "/imports/" + stems[pkg])
+        a = ctx.actions.declare_file(output_root + "/archives/" + stems[pkg] + ".a")
         lib_dirs[pkg] = d
         static_libs[pkg] = a
         outputs.extend([d, a])
@@ -58,12 +73,14 @@ def _lean_lake_workspace_impl(ctx):
     # Without a root manifest Lake implicitly updates and can fetch omitted
     # transitive dependencies. Lock every synthetic require to its staged path.
     packages = []
+    paths = {}
     requires = ['name = "rules_lean_deps"\n']
-    for pkg in ctx.attr.packages:
+    for pkg in package_names:
         subdir = ctx.attr.package_subdirs[pkg]
         path = ".lake/packages/" + pkg + ("/" + subdir if subdir else "")
-        packages.append({"name": pkg, "type": "path", "dir": path, "inherited": False})
-        requires.append("[[require]]\nname = %s\npath = %s\n" % (json.encode(pkg), json.encode(path)))
+        paths[pkg] = path
+        packages.append({"name": lake_names[pkg], "type": "path", "dir": path, "inherited": False})
+        requires.append("[[require]]\nname = %s\npath = %s\n" % (json.encode(lake_names[pkg]), json.encode(path)))
     lakefile_gen = ctx.actions.declare_file(ctx.label.name + ".lakefile.toml")
     ctx.actions.write(lakefile_gen, "\n".join(requires))
     manifest_gen = ctx.actions.declare_file(ctx.label.name + ".lake-manifest.json")
@@ -74,7 +91,7 @@ def _lean_lake_workspace_impl(ctx):
         "packages": packages,
     }))
 
-    setup_files = [lakefile_gen, manifest_gen, ctx.file.manifest]
+    setup_files = [lakefile_gen, manifest_gen, ctx.file.manifest, ctx.file._archive_order]
     copy_tc = ""
     if ctx.file.lean_toolchain_file:
         setup_files.append(ctx.file.lean_toolchain_file)
@@ -84,33 +101,23 @@ def _lean_lake_workspace_impl(ctx):
     # The vendored manifest sits at the repo root, so its dirname is that root.
     pkg_src_root = ctx.file.manifest.dirname + "/packages"
 
-    # Capture runs after `cd "$W"`, so reference outputs via the saved execroot.
-    # Prefer <lib>/lean when present; otherwise capture <lib>.  The selected
-    # lean_lib name determines one exact archive; never silently pick another
-    # archive or manufacture an empty one.
+    # One query builds all libraries and returns the exact archive paths in
+    # target order. Lake uses the declared pkg.origName (which may differ from
+    # the manifest alias) and the structured library Name for its mangling.
+    build_targets = ["@%s/%s:static" % (lake_names[p], ctx.attr.library_names[p]) for p in package_names]
+    # Older generated BUILD files explicitly listed the same static targets.
+    selected = [lib + ":static" for lib in ctx.attr.library_names.values()]
+    extra_targets = [t for t in ctx.attr.build_targets if t not in selected and t not in build_targets]
     capture = "\n".join([
         "\n".join([
-            'LIBDIR="$W/.lake/packages/{pkg}{subdir}/.lake/build/lib"'.format(
-                pkg = pkg,
-                subdir = "/" + ctx.attr.package_subdirs[pkg] if ctx.attr.package_subdirs[pkg] else "",
-            ),
-            'mkdir -p "$EXECROOT/{out}"'.format(out = lib_dirs[pkg].path),
+            'LIBDIR="$W/"' + shell.quote(paths[pkg] + "/.lake/build/lib"),
             'if [ -d "$LIBDIR/lean" ]; then SRC="$LIBDIR/lean"; else SRC="$LIBDIR"; fi',
-            'if [ ! -d "$SRC" ]; then echo "missing Lake library directory for {pkg}: $SRC" >&2; exit 1; fi'.format(pkg = pkg),
+            'mkdir -p "$EXECROOT/{out}"'.format(out = lib_dirs[pkg].path),
             'cp -RL "$SRC/." "$EXECROOT/{out}/"'.format(out = lib_dirs[pkg].path),
-            'A_PLAIN="$LIBDIR/lib{lib}.a"'.format(lib = ctx.attr.library_names[pkg]),
-            'A_SCOPED="$LIBDIR/lib{pkg}_{lib}.a"'.format(pkg = pkg, lib = ctx.attr.library_names[pkg]),
-            'if [ -f "$A_PLAIN" ] && [ -f "$A_SCOPED" ] && [ "$A_PLAIN" != "$A_SCOPED" ]; then echo "ambiguous selected Lake archive for {pkg}/{lib}: $A_PLAIN and $A_SCOPED" >&2; exit 1; fi'.format(
-                pkg = pkg,
-                lib = ctx.attr.library_names[pkg],
-            ),
-            'if [ -f "$A_PLAIN" ]; then A="$A_PLAIN"; elif [ -f "$A_SCOPED" ]; then A="$A_SCOPED"; else echo "missing selected Lake archive for {pkg}/{lib}; expected $A_PLAIN or $A_SCOPED" >&2; find "$LIBDIR" -maxdepth 1 -name "*.a" -print >&2 || true; exit 1; fi'.format(
-                pkg = pkg,
-                lib = ctx.attr.library_names[pkg],
-            ),
+            'if ! IFS= read -r A || [ ! -f "$A" ]; then echo "missing selected Lake archive for {pkg}" >&2; exit 1; fi'.format(pkg = pkg),
             'cp "$A" "$EXECROOT/{a}"'.format(a = static_libs[pkg].path),
         ])
-        for pkg in ctx.attr.packages
+        for pkg in package_names
     ])
 
     # Use the absolute toolchain root so lake and the lean/leanc executables it
@@ -128,15 +135,25 @@ cp "{manifest_gen}" "$W/lake-manifest.json"
 cp -RL "{pkg_src_root}/." "$W/.lake/packages/"
 chmod -R u+w "$W"
 cd "$W"
-"{lake}" --no-cache build {build_targets}
+bash "$EXECROOT/{order_script}" "{lake}" "{archive_dir}" {packages} > "$EXECROOT/{archive_order}"
+{extra_build}
+"{lake}" --no-cache query {build_targets} > "$W/archives"
+{{
 {capture}
+if IFS= read -r extra; then echo "unexpected Lake query result: $extra" >&2; exit 1; fi
+}} < "$W/archives"
 '''.format(
         lakefile_gen = lakefile_gen.path,
         manifest_gen = manifest_gen.path,
         copy_tc = copy_tc,
         pkg_src_root = pkg_src_root,
         lake = lake_exe,
-        build_targets = " ".join(ctx.attr.build_targets),
+        order_script = ctx.file._archive_order.path,
+        archive_dir = archive_order.dirname + "/" + output_root + "/archives",
+        archive_order = archive_order.path,
+        packages = " ".join([shell.quote(p + "/" + stems[p] + "/" + lake_names[p]) for p in package_names]),
+        extra_build = '"%s" --no-cache build %s' % (lake_exe, " ".join([shell.quote(t) for t in extra_targets])) if extra_targets else "",
+        build_targets = " ".join([shell.quote(t) for t in build_targets]),
         capture = capture,
     )
 
@@ -151,7 +168,7 @@ cd "$W"
         # Lake and leanc invoke host tools such as git and cc.
         use_default_shell_env = True,
         mnemonic = "LakeBuild",
-        progress_message = "Building Lake packages (%s) for %s" % (", ".join(ctx.attr.build_targets), ctx.label),
+        progress_message = "Building Lake packages (%s) for %s" % (", ".join(build_targets), ctx.label),
         # Run outside the sandbox so lake can reach the configured Lean installation
         # and a writable scratch tree. The synthesized lakefile path-requires only
         # the fetched local sources.
@@ -163,23 +180,25 @@ cd "$W"
         LakeWorkspaceInfo(
             lib_dirs = lib_dirs,
             static_libs = static_libs,
-            all_lib_dirs = [lib_dirs[p] for p in ctx.attr.packages],
-            all_static_libs = [static_libs[p] for p in ctx.attr.packages],
+            all_lib_dirs = lib_dirs.values(),
+            all_static_libs = static_libs.values(),
+            archive_order = archive_order,
         ),
     ]
 
 lean_lake_workspace = rule(
     implementation = _lean_lake_workspace_impl,
-    doc = "Runs one whole-closure `lake build` over fetched dependency sources. Internal; created by the lean.deps extension.",
+    doc = "Runs one whole-closure Lake build over fetched dependency sources. Internal; created by the lean.deps extension.",
     attrs = {
         "manifest": attr.label(mandatory = True, allow_single_file = True, doc = "The committed lake-manifest.json (lockfile); its directory roots the fetched sources."),
         "lean_toolchain_file": attr.label(allow_single_file = True, doc = "Optional lean-toolchain file copied into the workspace."),
         "expected_lean_version": attr.string(doc = "Lean version parsed from the workspace lean-toolchain pin."),
         "package_srcs": attr.label_list(allow_files = True, doc = "All fetched package sources (glob of packages/**)."),
-        "packages": attr.string_list(mandatory = True, doc = "All package names in the manifest (one olean dir + archive each)."),
-        "package_subdirs": attr.string_dict(mandatory = True, doc = "Manifest package name to source subdirectory."),
-        "library_names": attr.string_dict(mandatory = True, doc = "Manifest package name to selected lean_lib name."),
-        "build_targets": attr.string_list(mandatory = True, doc = "Lake targets to build, e.g. ['Protobuf:static', 'Binary:static']."),
+        "packages": attr.string_list(mandatory = True, doc = "Package names as spelled in the manifest, including guillemets."),
+        "package_subdirs": attr.string_dict(mandatory = True, doc = "Unescaped package name to source subdirectory."),
+        "library_names": attr.string_dict(mandatory = True, doc = "Unescaped package name to selected lean_lib name."),
+        "build_targets": attr.string_list(doc = "Additional Lake targets to build. Selected lean_lib archives are always built."),
+        "_archive_order": attr.label(default = "//lean:private/lake_archive_order.sh", allow_single_file = True),
     },
     toolchains = [_TOOLCHAIN_TYPE],
 )
@@ -214,14 +233,15 @@ def _lean_lake_library_impl(ctx):
         transitive_import_dirs = depset(ws.all_lib_dirs),
     )
 
-    # Linking: pass each archive by path (robust to Lake's lib<pkg>_<Lib>.a naming)
-    # in dependency order. Linking the whole closure is safe: the linker drops
-    # unreferenced static members. The toolchain-owned runtime CcInfo is separate
-    # so independent Lake/Lean branches share and deduplicate one LinkerInput.
+    # Lake resolves the graph at execution time, including lakefile.lean code.
+    # Both platforms consume the same order. Also allow GNU linkers to rescan.
+    link_flags = ["@" + ws.archive_order.path]
+    if len(ws.all_static_libs) > 1 and ctx.target_platform_has_constraint(ctx.attr._linux[platform_common.ConstraintValueInfo]):
+        link_flags = ["-Wl,--start-group"] + link_flags + ["-Wl,--end-group"]
     linker_input = cc_common.create_linker_input(
         owner = ctx.label,
-        user_link_flags = depset([a.path for a in ws.all_static_libs]),
-        additional_inputs = depset(ws.all_static_libs),
+        user_link_flags = depset(link_flags),
+        additional_inputs = depset(ws.all_static_libs + [ws.archive_order]),
     )
     own_cc_info = CcInfo(
         linking_context = cc_common.create_linking_context(
@@ -251,6 +271,7 @@ lean_lake_library = rule(
     attrs = {
         "workspace": attr.label(mandatory = True, providers = [LakeWorkspaceInfo], doc = "The lean_lake_workspace that built the closure."),
         "package": attr.string(mandatory = True, doc = "The manifest package name this target exposes."),
+        "_linux": attr.label(default = "@platforms//os:linux"),
     },
     toolchains = [_TOOLCHAIN_TYPE],
     provides = [DefaultInfo, LeanInfo, CcInfo],

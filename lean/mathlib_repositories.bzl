@@ -14,6 +14,17 @@ _IMPORT_MARKER = ".rules_lean_import_root"
 _HEX_DIGITS = "0123456789abcdef"
 _IDENT_START = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_"
 _IDENT_CONTINUE = _IDENT_START + "0123456789'"
+# Inventory the sidecars in one pass. Reading each artifact to check its
+# size would load large binary files into the repository evaluator.
+MATHLIB_SIDECAR_QUERY = [
+    "-type", "f", "-size", "+0c", "(",
+    "-name", "*.ilean", "-o",
+    "-name", "*.ir", "-o",
+    "-name", "*.ir.sig", "-o",
+    "-name", "*.olean.private", "-o",
+    "-name", "*.olean.server",
+    ")", "-print",
+]
 _PIN_FIELDS = [
     "type",
     "url",
@@ -240,6 +251,7 @@ def _artifact_problem(repository_ctx, module_roots, import_dirs, environment):
 
     all_oleans = _find(repository_ctx, ["-type", "f", "-name", "*.olean", "-print"], environment)
     all_ileans = _find(repository_ctx, ["-type", "f", "-name", "*.ilean", "-print"], environment)
+    sidecars = {path: True for path in _find(repository_ctx, MATHLIB_SIDECAR_QUERY, environment)}
     all_native = _find(repository_ctx, ["-type", "f", "-path", "*/.lake/build/ir/*.c", "-print"], environment)
     olean_set = {path: True for path in all_oleans}
     native_set = {path: True for path in all_native}
@@ -270,8 +282,8 @@ def _artifact_problem(repository_ctx, module_roots, import_dirs, environment):
                 import_dir + "/" + relative + ".olean.server",
             ]
             for path in required:
-                if not repository_ctx.path(path).exists:
-                    return "materialized module %s is missing required cache artifact %s" % (module, path)
+                if path not in sidecars:
+                    return "materialized module %s requires a non-empty regular cache file at %s" % (module, path)
             native = package_root + "/.lake/build/ir/" + relative + ".c"
             if native not in native_set:
                 return "materialized module %s is missing required generated C artifact %s" % (module, native)
@@ -290,6 +302,22 @@ def _artifact_problem(repository_ctx, module_roots, import_dirs, environment):
     for module in module_roots:
         if module not in module_owners:
             return "requested module root %s has no materialized .olean" % module
+
+    # A cache miss can omit a whole family, leaving no orphan files to find.
+    # Resolve every import with only this checkout and the selected Lean stdlib.
+    command = [
+        repository_ctx.path(repository_ctx.attr.lean),
+        "--run",
+        repository_ctx.path(repository_ctx.attr._check_imports),
+    ] + module_roots
+    result = repository_ctx.execute(
+        command,
+        environment = dict(environment, LEAN_PATH = ":".join(import_dirs)),
+        timeout = repository_ctx.attr.execution_timeout,
+        quiet = True,
+    )
+    if result.return_code != 0:
+        return "incomplete Mathlib import closure: " + _command_failure(command, result)
     return ""
 
 def _bootstrap_cache_client(repository_ctx, lake, environment):
@@ -506,6 +534,7 @@ lean_mathlib_repository = repository_rule(
     implementation = _lean_mathlib_repository_impl,
     doc = "Materializes an exactly pinned Mathlib checkout and official Lake cache as @repo//:Mathlib.",
     attrs = {
+        "_check_imports": attr.label(default = Label("//lean:private/CheckImports.lean"), allow_single_file = True),
         "manifest": attr.label(
             mandatory = True,
             allow_single_file = True,

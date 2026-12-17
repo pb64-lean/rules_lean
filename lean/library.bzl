@@ -8,7 +8,7 @@ load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cpp_tool
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":providers.bzl", "LeanCExportInfo", "LeanInfo", "LeanLibraryInfo")
-load(":private/compile.bzl", "compile_lean_sources", "create_lean_cc_info", "create_static_library", "declare_lean_archive", "lean_runtime_linkopts", "lean_runtime_runfiles", "use_lean_static_runtime")
+load(":private/compile.bzl", "compile_lean_sources", "create_lean_cc_info", "create_static_library", "declare_lean_archive", "lean_compile_tools", "lean_runtime_linkopts", "lean_target_runfiles", "use_lean_static_runtime")
 
 def _compile_env(ctx):
     location_targets = ctx.attr.data + ctx.attr.compile_tools
@@ -74,7 +74,7 @@ def _lean_library_impl(ctx):
         archive = static_lib,
         emit_c = True,
         extra_inputs = ctx.files.data,
-        extra_tools = ctx.files.compile_tools,
+        extra_tools = lean_compile_tools(ctx),
         compile_env = _compile_env(ctx),
     )
     
@@ -127,16 +127,10 @@ def _lean_library_impl(ctx):
         linkopts = lean_runtime_linkopts(toolchain, static_runtime) + list(ctx.attr.linkopts),
     )
 
-    runfiles = ctx.runfiles(files = default_outputs + lean_runtime_runfiles(toolchain, static_runtime))
-    for dep in ctx.attr.deps:
-        runfiles = runfiles.merge(dep[DefaultInfo].default_runfiles)
-    for data in ctx.attr.data:
-        runfiles = runfiles.merge(data[DefaultInfo].default_runfiles)
-    
     return [
         DefaultInfo(
             files = depset(default_outputs),
-            runfiles = runfiles,
+            runfiles = lean_target_runfiles(ctx, toolchain, static_runtime, default_outputs),
         ),
         compile_result.lean_info,
         library_info,

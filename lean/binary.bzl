@@ -8,7 +8,7 @@ load("@rules_cc//cc:find_cc_toolchain.bzl", "CC_TOOLCHAIN_ATTRS", "find_cpp_tool
 load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load(":providers.bzl", "LeanInfo", "merge_lean_info")
-load(":private/compile.bzl", "compile_lean_sources", "lean_runtime_runfiles", "link_lean_binary", "use_lean_static_runtime")
+load(":private/compile.bzl", "compile_lean_sources", "lean_compile_tools", "lean_target_runfiles", "link_lean_binary", "use_lean_static_runtime")
 
 def _compile_env(ctx):
     location_targets = ctx.attr.data + ctx.attr.compile_tools
@@ -42,7 +42,7 @@ def build_lean_executable(ctx):
         output_dir = output_dir,
         emit_c = True,
         extra_inputs = ctx.files.data,
-        extra_tools = ctx.files.compile_tools,
+        extra_tools = lean_compile_tools(ctx),
         compile_env = _compile_env(ctx),
     )
     
@@ -60,20 +60,9 @@ def build_lean_executable(ctx):
         static_runtime = static_runtime,
     )
     
-    # Collect runfiles
-    runfiles_files = [executable] + lean_runtime_runfiles(toolchain, static_runtime)
-    runfiles = ctx.runfiles(files = runfiles_files)
-    
-    # Merge runfiles from deps
-    for dep in ctx.attr.deps:
-        runfiles = runfiles.merge(dep[DefaultInfo].default_runfiles)
-    for data in ctx.attr.data:
-        runfiles = runfiles.merge(data[DefaultInfo].default_runfiles)
-        runfiles = runfiles.merge(ctx.runfiles(files = data[DefaultInfo].files.to_list()))
-    
     return struct(
         executable = executable,
-        runfiles = runfiles,
+        runfiles = lean_target_runfiles(ctx, toolchain, static_runtime, [executable]),
         lean_info = compile_result.lean_info,
     )
 

@@ -12,6 +12,11 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files([
+    "private/CheckImports.lean",
+    "private/lake_archive_order.sh",
+])
+
 # Toolchain type for Lean 4
 toolchain_type(
     name = "toolchain_type",
@@ -100,6 +105,12 @@ lean_lsp_server(
 )
 
 lean_lsp_server(
+    name = "lsp_import_only_server",
+    testonly = True,
+    deps = [":lsp_import_fixture"],
+)
+
+lean_lsp_server(
     name = "lsp_smoke_server",
     testonly = True,
     deps = [
@@ -117,8 +128,10 @@ sh_test(
         "$(rlocationpath private/lsp_workspace/LspOpen.lean)",
         "$(rlocationpath LspDependency.lean)",
         "$(rlocationpath LspModuleLeaf.lean)",
+        "$(rlocationpath :lsp_import_only_server)",
     ],
     data = [
+        ":lsp_import_only_server",
         ":lsp_smoke_server",
         "private/lsp_workspace/LspOpen.lean",
         "private/lsp_workspace/lakefile.toml",

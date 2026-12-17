@@ -1,0 +1,16 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"url": "https://github.com/Lean-zh/binary.git",
+   "type": "git",
+   "subDir": null,
+   "scope": "",
+   "rev": "c1adb7380ea3a538cd800bc5974a1fa05d8b488e",
+   "name": "«foo.bar»",
+   "manifestFile": "lake-manifest.json",
+   "inputRev": "c1adb7380ea3a538cd800bc5974a1fa05d8b488e",
+   "inherited": false,
+   "configFile": "lakefile.lean"}],
+ "name": "alias_fixture",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

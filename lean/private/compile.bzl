@@ -224,6 +224,24 @@ def lean_runtime_runfiles(toolchain, static_runtime = False):
         return []
     return [toolchain.libleanshared]
 
+def lean_target_runfiles(ctx, toolchain, static_runtime, outputs):
+    """Include direct data files and the runfiles carried by dependent targets."""
+    return ctx.runfiles(
+        files = outputs + ctx.files.data + lean_runtime_runfiles(toolchain, static_runtime),
+    ).merge_all([
+        dep[DefaultInfo].default_runfiles
+        for dep in ctx.attr.deps + ctx.attr.data
+    ])
+
+def lean_compile_tools(ctx):
+    """Keep plain tool files and let Bazel stage executable tools' runfiles trees."""
+    tools = list(ctx.files.compile_tools)
+    for target in ctx.attr.compile_tools:
+        provider = target[DefaultInfo].files_to_run
+        if provider and provider.executable:
+            tools.append(provider)
+    return tools
+
 def create_lean_runtime_cc_info(owner, toolchain, static_runtime = False):
     """Create the canonical CcInfo for one toolchain runtime mode.
 
@@ -315,7 +333,8 @@ def _compile_modules_action(
     # Empty sidecars belong to sources without a `module` declaration. Exclude
     # them so Lean cannot mistake a placeholder for compiled module data.
     # Batch links by directory to avoid a subprocess and data copy for each file.
-    dep_files = deps_info.transitive_oleans.to_list() + deps_info.transitive_module_data.to_list()
+    dep_sources = deps_info.transitive_sources if getattr(_generated_source_info(ctx), "include_dep_sources", False) else depset()
+    dep_files = deps_info.transitive_oleans.to_list() + deps_info.transitive_module_data.to_list() + dep_sources.to_list()
     dep_dirs = {}
     for dep_file in dep_files:
         relative = _lean_output_relative_path(dep_file)
@@ -451,6 +470,8 @@ done < "$TMP/manifest"
             transitive = [
                 toolchain.stdlib_files,
                 toolchain.compiler_libraries,
+                getattr(toolchain, "cadical_files", depset()),
+                dep_sources,
                 deps_info.transitive_oleans,
                 deps_info.transitive_module_data,
                 deps_info.transitive_import_dirs,

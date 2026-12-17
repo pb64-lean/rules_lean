@@ -1,0 +1,6 @@
+name = "foo"
+[[lean_lib]]
+name = "My_Lib"
+[[require]]
+name = "binary"
+path = "../binary"

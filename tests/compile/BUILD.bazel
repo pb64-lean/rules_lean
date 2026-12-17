@@ -1,5 +1,33 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//lean:defs.bzl", "lean_assurance_test", "lean_library", "lean_test")
 load(":generated.bzl", "generated_actions_test", "generated_sources")
+
+sh_binary(
+    name = "compile_tool",
+    testonly = True,
+    srcs = ["compile_tool.sh"],
+    data = ["payload.txt"],
+)
+
+lean_library(
+    name = "runfiles",
+    testonly = True,
+    srcs = ["Runfiles.lean"],
+    compile_env = {"COMPILE_TOOL": "$(location :compile_tool)"},
+    compile_tools = [":compile_tool"],
+    data = ["payload.txt"],
+    strip_module_prefix = "tests/compile",
+)
+
+lean_test(
+    name = "runfiles_test",
+    size = "small",
+    srcs = ["RunfilesTest.lean"],
+    compile_env = {"COMPILE_TOOL": "$(location :compile_tool)"},
+    compile_tools = [":compile_tool"],
+    strip_module_prefix = "tests/compile",
+    deps = [":runfiles"],
+)
 
 lean_library(
     name = "legacy",

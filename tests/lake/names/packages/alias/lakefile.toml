@@ -1,0 +1,6 @@
+name = "foo-bar"
+[[lean_lib]]
+name = "x86_64"
+[[require]]
+name = "«foo.bar»"
+path = "../foo.bar"

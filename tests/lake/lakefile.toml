@@ -1,0 +1,9 @@
+name = "rules_lean_deps"
+
+[[require]]
+name = "foo"
+path = "packages/foo"
+
+[[require]]
+name = "binary"
+path = "packages/binary"

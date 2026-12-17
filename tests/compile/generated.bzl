@@ -49,6 +49,7 @@ def _generated_actions_test_impl(ctx):
         # The launcher alone does not identify the Lean release.
         asserts.true(env, _has_shared_runtime(action))
         inputs = [file.basename for file in action.inputs.to_list()]
+        asserts.true(env, "cadical" in inputs, "bv_decide needs the bundled SAT solver")
         for suffix in ["olean", "olean.private", "olean.server", "ilean", "ir", "ir.sig"]:
             asserts.true(env, "Init." + suffix in inputs)
         if "Left.olean" in outputs or "Right.olean" in outputs:

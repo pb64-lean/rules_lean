@@ -15,11 +15,32 @@ termination_by structural _ h => h
 example : String := run_assurance% r#"{
   "policy_mode":"exact", "module_prefixes":["RulesLean.Assurance.Extra"],
   "unaudited_module_prefixes":["Demo","Holey"],
+  "expected_opaque_constants":["inlineOnly","separateC","controls","simpleSymbol",
+    "oneComponent","twoComponents"],
+  "expected_extern_declarations":{
+    "inlineOnly":"llvm:inline:x\\|c\\:standard\\:lean_uint64_sub|all:standard:lean_uint64_add",
+    "separateC":"llvm:inline:x|c:standard:lean_uint64_sub|all:standard:lean_uint64_add",
+    "controls":"llvm:inline:x\\\\n\\n\\r\\t|all:standard:lean_uint64_add",
+    "simpleSymbol":"all:standard:lean_uint64_add",
+    "oneComponent":"\\?x\\.y:inline:x|all:standard:lean_uint64_add",
+    "twoComponents":"\\?x.y:inline:x|all:standard:lean_uint64_add"
+  },
   "allowed_axioms":["propext","Classical.choice","Quot.sound"]
 }"#
 
+-- The policy for separateC must not authorize the single inline pattern.
+example : String := run_assurance_failure% r#"{
+  "policy_mode":"exact", "module_prefixes":["RulesLean.Assurance.Extra"],
+  "expected_extern_declarations":{
+    "inlineOnly":"llvm:inline:x|c:standard:lean_uint64_sub|all:standard:lean_uint64_add"
+  }
+}"# "extern declarations: inlineOnly expected"
+
 -- Check the Lean parser independently of the Bazel policy validator.
 run_meta do
+  for json in ["{}", r#"{"policy_mode":false}"#, r#"{"policy_mode":"excat"}"#] do
+    let .error msg := Config.parse json | throwError "accepted invalid policy_mode in {json}"
+    unless msg.contains "policy_mode" do throwError msg
   for value in ["", "Vendor.*", "Vendor.", ".Vendor", "Vendor..Lib", "«»", "Vendor.3"] do
     let json := Json.mkObj [("unaudited_module_prefixes", toJson #[value])]
     let .error msg := Config.parse json.compress | throwError "accepted prefix '{value}'"
@@ -66,10 +87,14 @@ run_cmd Command.liftTermElabM do
       unless (← ex.toMessageData.toString).contains s!"invalid JSON assurance configuration: {msg}" do
         throw ex
   -- Identical keys in separate objects and punctuation in strings are legal.
-  let .ok _ := Config.parse r#"{"other":[{"a":"\":{}"},{"a":1.5e2}]}"#
+  let .ok _ := Config.parse r#"{"policy_mode":"exact","other":[{"a":"\":{}"},{"a":1.5e2}]}"#
     | throwError "rejected valid JSON"
-  for json in [r#"{"bad":0,}"#, r#"{"bad":[1,]}"#, "{}{}"] do
-    let .error _ := Config.parse json | throwError "accepted malformed JSON '{json}'"
+  for (json, expected) in [
+      (r#"{"policy_mode":"exact","bad":0,}"#, "offset 31: expected: '\"'"),
+      (r#"{"policy_mode":"exact","bad":[1,]}"#, "offset 32: unexpected input"),
+      (r#"{"policy_mode":"exact"}{}"#, "offset 23: expected end of input")] do
+    let .error msg := Config.parse json | throwError "accepted malformed JSON '{json}'"
+    unless msg == expected do throwError "expected '{expected}' for {json}, got '{msg}'"
 
 -- Audit the actual List.mapMonoM and a sample of recursive Init/Std code.
 -- The explicit implementation remains visible, with no partial definitions.
@@ -117,9 +142,9 @@ run_cmd Command.liftTermElabM do
       "toolchain allowlist: [RulesLean.Assurance.Extra]"] do
     unless violations.any (·.contains expected) do
       throwError "missing violation '{expected}' in {violations}"
-  let opaques := #[`dressed, `afterOpaque, `explicitBody]
+  let opaques := #[`dressed, `afterOpaque, `explicitBody, `earlierDefault]
   let partials := #[`barePartial, `realTotal._unsafe_rec,
-    `afterOpaque._unsafe_rec, `explicitBody._unsafe_rec, `earlierDefault,
+    `afterOpaque._unsafe_rec, `explicitBody._unsafe_rec, `earlierDefault._unsafe_rec,
     `partialProd, `Aliased.partialProd, `GlobalAlias.partialProd, `LocalAlias.partialProd,
     `boxPartial, `bothDerived, `nestedDerived, `bothFlat, `both,
     `partialId, `mixed, `mixedGlobal, `mixedImplicit, `partialContainers, `partialNonempty,
@@ -138,8 +163,10 @@ run_cmd Command.liftTermElabM do
       e.startsWith "opaque constants:" || e.startsWith "partial definitions:"
     unless actual == expected do throwError "expected inventory errors {expected}, got {actual}"
   checkInventory partials #[]
-  -- LCNF used the pre-existing companion, so exact mode still requires the owner.
-  checkInventory (partials.erase `earlierDefault) #["partial definitions: unexpected [earlierDefault]"]
+  -- LCNF used the companion, but earlierDefault used the global instance where
+  -- mkInhabitantFor would have used n. Exact mode requires both declarations.
+  checkInventory (partials.erase `earlierDefault._unsafe_rec)
+    #["partial definitions: unexpected [earlierDefault._unsafe_rec]"]
 
   let demo := { cfg with
     modulePrefixes := #[`Demo]
@@ -152,6 +179,20 @@ run_cmd Command.liftTermElabM do
     principalTheoremTypes := #[(`double_add, "DoubleAdd")]
   }
   unless errors.isEmpty do throwError "irreducible expected type: {errors}"
+
+  -- Direct callers bypass both JSON and Bazel analysis.
+  let (_, errors) ← runAudit { demo with policyMode := "excat" }
+  unless errors.any (·.contains "invalid policy_mode") do throwError "accepted unknown mode: {errors}"
+  let native := { demo with
+    principalTheorems := #[], principalTheoremTypes := #[]
+    expectedNativeTargets := #["//:a", "//:b"]
+  }
+  let (_, errors) ← runAudit { native with actualNativeTargets := #["//:b", "//:a"] }
+  unless errors.isEmpty do throwError "reordered native inventory: {errors}"
+  for actual in [#["//:a"], #["//:a", "//:b", "//:c"], #["//:a", "//:a", "//:b"]] do
+    let (_, errors) ← runAudit { native with actualNativeTargets := actual }
+    unless errors.size == 1 && errors.any (·.contains "native target inventory mismatch") do
+      throwError "incorrect native inventory check for {actual}: {errors}"
 
   -- Direct callers can bypass JSON parsing. Both orderings must diagnose the
   -- duplicate and independently check the specification with the hole.

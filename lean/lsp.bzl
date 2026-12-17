@@ -101,6 +101,11 @@ MANIFEST=$2
 TAB="$(printf '\t')"
 mkdir -p "$STAGED"
 while IFS="$TAB" read -r kind relative source; do
+  # Lake-only closures have import directories but no staged modules.
+  case "$kind$relative$source" in
+    *[![:space:]]*) ;;
+    *) continue ;;
+  esac
   case "$kind" in
     a|n)
       if [ "$kind" = n ] && [ ! -s "$source" ]; then

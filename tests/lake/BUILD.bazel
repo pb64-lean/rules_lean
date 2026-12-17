@@ -1,0 +1,105 @@
+"""A dependency-first Lake manifest must still link on single-pass linkers."""
+
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//lean:defs.bzl", "lean_test")
+load("//lean:lake.bzl", "lean_lake_library", "lean_lake_workspace")
+load(":archive_names_test.bzl", "archive_names_test")
+
+# foo depends on binary. Deliberately list the archives in the opposite
+# order to the references. Lean 4.35 emits libfoo_My__Lib.a.
+lean_lake_workspace(
+    name = "fixture",
+    testonly = True,
+    build_targets = ["Binary:static", "My_Lib:static"],
+    library_names = {"binary": "Binary", "foo": "My_Lib"},
+    manifest = "lake-manifest.json",
+    package_srcs = glob(["packages/**"]),
+    package_subdirs = {"binary": "", "foo": ""},
+    packages = ["binary", "foo"],
+)
+
+lean_lake_library(
+    name = "foo",
+    testonly = True,
+    package = "foo",
+    workspace = ":fixture",
+)
+
+lean_test(
+    name = "archive_test",
+    size = "small",
+    srcs = ["Main.lean"],
+    strip_module_prefix = "tests/lake",
+    deps = [":foo"],
+)
+
+sh_test(
+    name = "check_imports_test",
+    size = "small",
+    srcs = ["check_imports_test.sh"],
+    args = [
+        "$(rlocationpath @lean4_toolchain//:lean_bin)",
+        "$(rlocationpath //lean:private/CheckImports.lean)",
+        "$(rlocationpaths :fixture)",
+    ],
+    data = [
+        ":fixture",
+        "//lean:private/CheckImports.lean",
+        "@lean4_toolchain//:lean_bin",
+    ],
+)
+
+archive_names_test(
+    name = "archive_names_test",
+    size = "small",
+)
+
+sh_test(
+    name = "archive_order_test",
+    size = "small",
+    srcs = ["archive_order_test.sh"],
+    args = [
+        "$(rlocationpath @lean4_toolchain//:lake_bin)",
+        "$(rlocationpath //lean:private/lake_archive_order.sh)",
+        "$(rlocationpath lakefile.toml)",
+        "$(rlocationpaths :fixture)",
+    ],
+    data = [
+        ":fixture",
+        "lakefile.toml",
+        "lake-manifest.json",
+        "packages/binary/lakefile.toml",
+        "packages/foo/lakefile.toml",
+        "//lean:private/lake_archive_order.sh",
+        "@lean4_toolchain//:lake_bin",
+    ],
+)
+
+# Lake uses origName foo-bar in libfoo_x2dbar_00x86__64.a, even though
+# the dependency is named alias. Its dependency has a single dotted component
+# in both package and library Names, producing libfoo_x2ebar_foo_x2ebar.a.
+# The archive for foo must not overlap the import directory for «foo.a».
+lean_lake_workspace(
+    name = "names_fixture",
+    testonly = True,
+    library_names = {"alias": "x86_64", "foo": "Plain", "foo.a": "DottedA", "foo.bar": "«foo.bar»"},
+    manifest = "names/lake-manifest.json",
+    package_srcs = glob(["names/packages/**"]),
+    package_subdirs = {"alias": "", "foo": "", "foo.a": "", "foo.bar": ""},
+    packages = ["alias", "foo", "«foo.a»", "«foo.bar»"],
+)
+
+lean_lake_library(
+    name = "alias",
+    testonly = True,
+    package = "alias",
+    workspace = ":names_fixture",
+)
+
+lean_test(
+    name = "archive_alias_test",
+    size = "small",
+    srcs = ["Names.lean"],
+    strip_module_prefix = "tests/lake",
+    deps = [":alias"],
+)

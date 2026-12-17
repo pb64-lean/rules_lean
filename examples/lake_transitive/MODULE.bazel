@@ -39,3 +39,14 @@ lean.deps(
     },
 )
 use_repo(lean, "lean_deps")
+
+# Exercise manifest-keyed overrides for a dotted package alias. Binary's
+# lakefile.lean requires an explicit library selection in the repository rule.
+lean.deps(
+    name = "alias_deps",
+    manifest = "//:alias/lake-manifest.json",
+    lakefile = "//:alias/lakefile.lean",
+    lean_toolchain = "//:lean-toolchain",
+    libraries = {"«foo.bar»": "Binary"},
+)
+use_repo(lean, "alias_deps")

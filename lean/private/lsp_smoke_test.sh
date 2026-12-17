@@ -8,6 +8,12 @@ errors="$TEST_UNDECLARED_OUTPUTS_DIR/lsp.stderr"
 staged_modules="${server}.lsp_modules"
 staged_sources="${server}.lsp_sources"
 
+# A Lake-only server has an empty staging manifest and still needs its overlay.
+if [[ ! -f "$TEST_SRCDIR/$5.lsp_modules/.rules_lean_lsp_root" ]]; then
+  printf '%s\n' "language-server omitted the import-only module overlay" >&2
+  exit 1
+fi
+
 # Resolve every symlink in a file path without `readlink -f`, which older macOS
 # releases do not provide.
 physical_path() {
@@ -82,7 +88,11 @@ fi
 # automatic setup-file hook will run this sentinel.
 lake_sentinel="$TEST_TMPDIR/lake-was-run"
 fake_lake="$TEST_TMPDIR/lake"
-printf '%s\n' '#!/bin/sh' ': > "$RULES_LEAN_LAKE_SENTINEL"' 'exit 2' >"$fake_lake"
+cat >"$fake_lake" <<'EOF'
+#!/bin/sh
+: > "$RULES_LEAN_LAKE_SENTINEL"
+exit 2
+EOF
 chmod +x "$fake_lake"
 export RULES_LEAN_LAKE_SENTINEL="$lake_sentinel"
 export LAKE="$fake_lake"
