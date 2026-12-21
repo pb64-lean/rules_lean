@@ -739,13 +739,15 @@ def compile_lean_sources(
         if not ready:
             fail("generated Lean modules contain an import cycle: %s" % [src.short_path for src in remaining])
         for src in ready:
-            module = _module_name_from_path(_package_relative_path(src, package_prefix))
+            # Use the physical module path for artifact directories. Lean's
+            # identifier quotes can become octal escapes in Nix Clang response files.
+            module_path = _package_relative_path(src, package_prefix)[:-5]
             compiled[src] = _compile_lean_sources(
                 ctx,
                 toolchain,
                 [src],
                 merge_lean_info([], [deps_info] + [compiled[dep].lean_info for dep in module_deps[src]]),
-                ctx.label.name + ".modules/" + module + ".lib",
+                ctx.label.name + ".modules/" + module_path + ".lib",
                 emit_c,
                 extra_inputs,
                 extra_tools,
