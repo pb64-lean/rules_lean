@@ -24,7 +24,7 @@ jobs:
       post_bazel: build //lean/assurance/testdata:demo_assurance_test_manifest
 
   std_http:
-    name: Patched Std HTTP and signals
+    name: Runtime source HTTP and signals
     runs-on: [self-hosted, nixos, lean-hermetic]
     timeout-minutes: 120
     steps:

@@ -11,6 +11,13 @@
     "rev": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
     "sha256": "19fi389i88glh4n94a59idlrbkjdly2gkssxmg6zkgc1im38hg2s"
   },
+  "lean_http": {
+    "owner": "pb64-lean",
+    "repo": "lean4",
+    "version": "4.35.0",
+    "rev": "66d6da0b0ed6d6c45e91ac47eaf034999466d9b4",
+    "sha256": "061sjkb28wpgcsl35vhpnvp0m31yx3r8w80zl51kmalf7cdx0dll"
+  },
   "leantar": {
     "version": "0.1.20",
     "platforms": {

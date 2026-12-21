@@ -33,18 +33,17 @@ register_toolchains("@lean4_toolchain//:all")
 ```
 
 The repository tests use `lean4_upstream_std`, which builds vanilla upstream
-Lean from the sources pinned under [`nix/`](nix). To use the Std HTTP duplex,
-protocol upgrade, and signal selector patches, select
-`attr = "lean4_upstream_std_http"` and append these labels to `nix_file_deps`.
+Lean from the sources pinned under [`nix/`](nix). Select
+`attr = "lean4_upstream_std_http"` to build the
+[pb64 Lean 4.35 runtime branch](https://github.com/pb64-lean/lean4/tree/pb64-v4.35.0)
+with Std HTTP duplex, protocol upgrade, TCP retirement, and shared signal selectors.
+This source also includes the upstream Darwin child-environment fix from
+[leanprover/lean4#15663](https://github.com/leanprover/lean4/pull/15663).
+Both toolchains report the original Lean 4.35 compiler revision for compatibility.
+The HTTP toolchain uses the same `nix_file_deps` shown above.
 
-```starlark
-"@rules_lean//nix:patches/0001-http-duplex.patch",
-"@rules_lean//nix:patches/0002-http-upgrade.patch",
-"@rules_lean//nix:patches/0003-signal-selector.patch",
-```
-
-On Linux, `nix-build nix/test-http.nix --no-out-link` builds this optional
-toolchain and runs the HTTP and signal regressions included in the patches.
+`nix-build nix/test-http.nix --no-out-link` builds this optional toolchain and
+runs the HTTP, signal, and child-environment regressions directly from its source.
 
 For a local installation, register
 `lean.local_toolchain(name = "lean4", expected_version = "4.35.0")`. Supply an

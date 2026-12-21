@@ -5,6 +5,7 @@ final: prev:
 let
   sources = builtins.fromJSON (builtins.readFile ./sources.json);
   source = sources.lean;
+  httpSource = sources.lean_http;
   leantarSource = sources.leantar;
   leantarPlatform = leantarSource.platforms.${prev.stdenv.hostPlatform.system}
     or (throw "Unsupported leantar platform: ${prev.stdenv.hostPlatform.system}");
@@ -57,11 +58,9 @@ in {
     };
   });
 
-  lean4_upstream_std_http = final.lean4_upstream_std.overrideAttrs (old: {
-    patches = (old.patches or []) ++ [
-      ./patches/0001-http-duplex.patch
-      ./patches/0002-http-upgrade.patch
-      ./patches/0003-signal-selector.patch
-    ];
+  lean4_upstream_std_http = final.lean4_upstream_std.overrideAttrs (_old: {
+    src = prev.fetchFromGitHub {
+      inherit (httpSource) owner repo rev sha256;
+    };
   });
 }
