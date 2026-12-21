@@ -510,6 +510,10 @@ def _compile_c_to_object(ctx, toolchain, module, output_dir, lean_path):
     # Honor the explicit action environment without inheriting unrelated host
     # variables into native compilation actions.
     cc_env = {"LEAN_PATH": lean_path}
+    if ctx.var.get("TARGET_CPU", "").startswith("darwin"):
+        # Nix's compiler wrapper writes response files using shell quoting.
+        # A UTF-8 locale keeps Unicode paths out of ANSI-C octal escapes.
+        cc_env["LC_ALL"] = "C.UTF-8"
     deployment_target = ctx.configuration.default_shell_env.get("MACOSX_DEPLOYMENT_TARGET")
     if deployment_target != None:
         cc_env["MACOSX_DEPLOYMENT_TARGET"] = deployment_target
