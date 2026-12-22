@@ -84,6 +84,7 @@ Load the rules from `@rules_lean//lean:defs.bzl`.
 | --- | --- |
 | `lean_library` | Compiles Lean modules and produces compiled Lean outputs, a static archive, and `CcInfo`. |
 | `lean_binary` | Compiles and links a Lean program as a native executable. |
+| `lean_generate` | Runs a Lean elaborator with declared file outputs. |
 | `lean_test` | Compiles and links a Lean program and runs it with `bazel test`; its exit code is the test result. |
 | `lean_prebuilt_lake_library` | Exposes an existing Lake cache as a Lean dependency, with optional lazy native linking. |
 | `lean_lsp_server` | Runs the selected toolchain's Lean language server with the compiled, indexed, and source outputs of its dependency closure. |
@@ -123,6 +124,29 @@ By default, `lean_library` builds a native archive. With `precompile = False`,
 Lean still emits C alongside the compiled modules. Bazel defers C compilation
 and archiving until a native consumer needs them, so ordinary Lean imports
 and native linking both work.
+
+### Generating files during elaboration
+
+Use `lean_generate` when a Lean command needs the checked environment to emit
+source or data for another rule. It uses the same compiler, imports, module
+sidecars, `compile_tools`, `compile_env` and `data` as `lean_library`. The
+driver is a single Lean file and needs no native link. Bazel checks that
+every declared output exists.
+
+```starlark
+lean_generate(
+    name = "emit",
+    src = "Emit.lean",
+    deps = [":hello"],
+    outs = ["generated/hello.txt"],
+)
+```
+
+Read `LEAN_OUTPUT_DIR` with `IO.getEnv` inside `run_cmd` or a command
+elaborator. Write each file under its basename in that directory. The
+outputs must share one directory. Set `out_dir_env` to use another variable
+name. Downstream rules can address the files individually or use `:emit`
+to consume them together. See the [two-file fixture](tests/compile/Emit.lean).
 
 ### Language server
 

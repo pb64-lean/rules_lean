@@ -20,6 +20,10 @@ load(
     _lean_c_library = "lean_c_library",
 )
 load(
+    ":generate.bzl",
+    _lean_generate = "lean_generate",
+)
+load(
     ":generated_c_file.bzl",
     _lean_generated_c_file = "lean_generated_c_file",
 )
@@ -74,6 +78,7 @@ lean_lake_library = _lean_lake_library
 lean_prebuilt_lake_library = _lean_prebuilt_lake_library
 lean_lsp_server = _lean_lsp_server
 lean_c_library = _lean_c_library
+lean_generate = _lean_generate
 lean_generated_c_file = _lean_generated_c_file
 lean_toolchain = _lean_toolchain
 current_lean_toolchain = _current_lean_toolchain

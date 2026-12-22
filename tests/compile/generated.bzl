@@ -68,3 +68,19 @@ def _generated_actions_test_impl(ctx):
     return analysistest.end(env)
 
 generated_actions_test = analysistest.make(_generated_actions_test_impl)
+
+def _emit_actions_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    default = analysistest.target_under_test(env)[DefaultInfo]
+    outputs = ["answer.txt", "copy.txt"]
+    asserts.equals(env, outputs, sorted([f.basename for f in default.files.to_list()]))
+    actions = analysistest.target_actions(env)
+    generators = [a for a in actions if a.mnemonic == "LeanGenerate"]
+    asserts.equals(env, 1, len(generators))
+    asserts.false(env, any([a.mnemonic == "LeancCompile" for a in actions]))
+    files = [f.basename for f in generators[0].outputs.to_list()]
+    asserts.true(env, all([out in files for out in outputs]))
+    asserts.false(env, any([name.endswith(".c") for name in files]))
+    return analysistest.end(env)
+
+emit_actions_test = analysistest.make(_emit_actions_test_impl)

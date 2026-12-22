@@ -1,6 +1,7 @@
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
-load("//lean:defs.bzl", "lean_assurance_test", "lean_library", "lean_test")
-load(":generated.bzl", "generated_actions_test", "generated_sources")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//lean:defs.bzl", "lean_assurance_test", "lean_generate", "lean_library", "lean_test")
+load(":generated.bzl", "emit_actions_test", "generated_actions_test", "generated_sources")
 
 sh_binary(
     name = "compile_tool",
@@ -35,6 +36,42 @@ lean_library(
     srcs = ["Legacy.lean"],
     strip_module_prefix = "tests/compile",
     deps = ["//tests/compile/Modules:ordered"],
+)
+
+lean_generate(
+    name = "emit",
+    testonly = True,
+    src = "Emit.lean",
+    outs = [
+        "artifacts/answer.txt",
+        "artifacts/copy.txt",
+    ],
+    compile_env = {"PAYLOAD": "$(location payload.txt)"},
+    data = ["payload.txt"],
+    out_dir_env = "EMIT_DIR",
+    deps = [":legacy"],
+)
+
+emit_actions_test(
+    name = "emit_actions_test",
+    size = "small",
+    target_under_test = ":emit",
+)
+
+sh_test(
+    name = "emit_test",
+    size = "small",
+    srcs = ["emit_test.sh"],
+    args = [
+        "$(location artifacts/answer.txt)",
+        "$(location artifacts/copy.txt)",
+        "$(location payload.txt)",
+    ],
+    data = [
+        "artifacts/answer.txt",
+        "artifacts/copy.txt",
+        "payload.txt",
+    ],
 )
 
 lean_test(

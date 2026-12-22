@@ -313,7 +313,8 @@ def _compile_modules_action(
         extra_args,
         extra_inputs,
         extra_tools,
-        compile_env):
+        compile_env,
+        extra_outputs):
     """Compile all of a target's modules in one action, ordered by their imports.
 
     Lean requires a module's dependencies to be compiled before it. Within a single
@@ -446,7 +447,7 @@ done < "$TMP/manifest"
         compile_cmd = compile_cmd,
     )
 
-    outputs = []
+    outputs = list(extra_outputs)
     for m in modules:
         outputs.extend([m.src_copy, m.olean, m.ilean, m.olean_private, m.olean_server, m.ir_file, m.ir_signature])
         if m.c_file:
@@ -484,7 +485,7 @@ done < "$TMP/manifest"
         # grep, ln, mkdir, mktemp, rm, sed, and tsort). Allow callers to provide a
         # hermetic tool path while retaining target-specific variables.
         use_default_shell_env = True,
-        mnemonic = "LeanCompile",
+        mnemonic = "LeanGenerate" if extra_outputs else "LeanCompile",
         progress_message = "Compiling %d Lean module(s) for %s" % (len(modules), ctx.label),
     )
 
@@ -538,7 +539,8 @@ def _compile_lean_sources(
         emit_c = True,
         extra_inputs = [],
         extra_tools = [],
-        compile_env = {}):
+        compile_env = {},
+        extra_outputs = []):
     """Compile multiple Lean source files.
 
     Args:
@@ -548,6 +550,10 @@ def _compile_lean_sources(
         deps_info: Merged Lean dependency information
         output_dir: Output directory path
         emit_c: Whether to emit C code
+        extra_inputs: Files read by commands during elaboration
+        extra_tools: Executables and runfiles available to the driver
+        compile_env: Environment for the Lean elaborator
+        extra_outputs: Additional files written by commands during elaboration
 
     Returns:
         struct with lists of outputs and LeanInfo provider
@@ -602,7 +608,10 @@ def _compile_lean_sources(
         module_names.append(module_name)
 
     if modules:
-        _compile_modules_action(ctx, toolchain, modules, deps_info, output_dir, root_path, emit_c, [], extra_inputs, extra_tools, compile_env)
+        _compile_modules_action(
+            ctx, toolchain, modules, deps_info, output_dir, root_path, emit_c,
+            [], extra_inputs, extra_tools, compile_env, extra_outputs,
+        )
 
     lean_path = _lean_path_string(toolchain, deps_info, root_path)
     module_data = []
@@ -700,9 +709,24 @@ def _merge_compilations(results):
     return struct(lean_info = info, **outputs)
 
 def _generated_source_info(ctx):
-    if len(ctx.attr.srcs) == 1 and LeanGeneratedSourceInfo in ctx.attr.srcs[0]:
+    if hasattr(ctx.attr, "srcs") and len(ctx.attr.srcs) == 1 and LeanGeneratedSourceInfo in ctx.attr.srcs[0]:
         return ctx.attr.srcs[0][LeanGeneratedSourceInfo]
     return None
+
+def compile_lean_generator(ctx, toolchain, env):
+    """Elaborate one driver, declaring the files its commands emit in that action."""
+    _compile_lean_sources(
+        ctx,
+        toolchain,
+        [ctx.file.src],
+        merge_lean_info(ctx.attr.deps),
+        ctx.label.name + ".lib",
+        emit_c = False,
+        extra_inputs = ctx.files.data,
+        extra_tools = lean_compile_tools(ctx),
+        compile_env = env,
+        extra_outputs = ctx.outputs.outs,
+    )
 
 def declare_lean_archive(ctx):
     """Declare the file before compilation so LeanInfo can identify it at link time."""
